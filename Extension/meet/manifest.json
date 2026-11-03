@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "MuteButton Meet Bridge",
+  "description": "AB Shutter3 のボタンで Google Meet のマイクを切り替えるための MuteButton 連携拡張",
+  "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAurP5inhNRDb+Zlc39wMefiZGdi2Gd3HtnQA5vFZLN38pmNdycqmzybkVUoY6uQ82phHj6HK+rKAYCQBUFhZEW4zU9lz0hNd03zX+3xjqmhylRA9i9jUFK1w/kffrW9qYF/OA+a1obzHgD7sL8IEBLENaUjEKAKPAtT+9FP+eout9+lVYuxSPuGrEinJRPDX4/QdTELpdwfTTMCXhkos9hSth9UmhasgZBYMJtSSnMrY0eR7wLa61jk32vzbF0QQwDB2Mccqi8JnnLPOAijuAp+WEaG70rAMXUyYGnsPSg02EO0AL57MmsbSqZyS6IXEpUet4oeHsZ2cwNbwFFIMSgQIDAQAB",
+  "permissions": ["nativeMessaging", "alarms", "scripting"],
+  "host_permissions": ["https://meet.google.com/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    { "matches": ["https://meet.google.com/*"], "js": ["content.js"], "run_at": "document_idle" }
+  ]
+}

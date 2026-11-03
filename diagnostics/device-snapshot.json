@@ -1,0 +1,11 @@
+[
+  {
+    "Product": "\"AB Shutter3\"",
+    "VendorID": "9354",
+    "ProductID": "33382",
+    "Transport": "\"Bluetooth Low Energy\"",
+    "PrimaryUsagePage": "12",
+    "PrimaryUsage": "1",
+    "ReportDescriptor": "<050c0901a101850209e909ea09e209301501250c751095018100c0>"
+  }
+]

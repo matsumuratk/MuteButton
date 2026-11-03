@@ -1,0 +1,213 @@
+import XCTest
+@testable import MuteButtonCore
+
+final class PressDetectorTests: XCTestCase {
+    func press(_ d: inout PressDetector, _ value: Int, _ t: TimeInterval, usage: UInt32 = 0xE9) -> Bool {
+        d.handle(usagePage: 0x0C, usage: usage, value: value, at: t)
+    }
+
+    func testOnePressPerRisingEdge() {
+        var d = PressDetector(debounce: 0.2)
+        XCTAssertTrue(press(&d, 1, 0))
+        XCTAssertFalse(press(&d, 0, 0.1))
+        XCTAssertTrue(press(&d, 1, 0.5))
+    }
+
+    func testLongPressAndDuplicateNotificationsCountOnce() {
+        var d = PressDetector(debounce: 0.2)
+        XCTAssertTrue(press(&d, 1, 0))
+        XCTAssertFalse(press(&d, 1, 0.05))
+        XCTAssertFalse(press(&d, 1, 2.0))
+        XCTAssertFalse(press(&d, 0, 2.1))
+        XCTAssertTrue(press(&d, 1, 2.5))
+    }
+
+    func testArrayElementAndOtherUsagesIgnored() {
+        var d = PressDetector()
+        XCTAssertFalse(press(&d, 1, 0, usage: 0xFFFF_FFFF))
+        XCTAssertFalse(press(&d, 1, 0, usage: 0xEA))
+        XCTAssertFalse(d.handle(usagePage: 0x07, usage: 0xE9, value: 1, at: 0))
+        XCTAssertTrue(press(&d, 1, 0))
+    }
+
+    func testBounceWithinDebounceIgnored() {
+        var d = PressDetector(debounce: 0.2)
+        XCTAssertTrue(press(&d, 1, 0))
+        XCTAssertFalse(press(&d, 0, 0.02))
+        XCTAssertFalse(press(&d, 1, 0.05))
+        XCTAssertFalse(press(&d, 0, 0.06))
+        XCTAssertTrue(press(&d, 1, 0.3))
+    }
+
+    func testResetAfterDisconnectWhilePressed() {
+        var d = PressDetector(debounce: 0.2)
+        XCTAssertTrue(press(&d, 1, 0))
+        XCTAssertFalse(press(&d, 1, 1))
+        d.reset()
+        XCTAssertTrue(press(&d, 1, 2))
+    }
+}
+
+final class ResolverTests: XCTestCase {
+    let a = MeetingCandidate(id: "a", tool: .teams, title: "A", isFrontmost: false)
+    let b = MeetingCandidate(id: "b", tool: .zoom, title: "B", isFrontmost: true)
+    let c = MeetingCandidate(id: "c", tool: .meet, title: "C", isFrontmost: false)
+
+    func testRules() {
+        XCTAssertEqual(MeetingResolver.resolve([]), .none)
+        XCTAssertEqual(MeetingResolver.resolve([a]), .target(a))
+        XCTAssertEqual(MeetingResolver.resolve([a, b]), .target(b))
+        XCTAssertEqual(MeetingResolver.resolve([a, c]), .ambiguous([a, c]))
+        XCTAssertEqual(MeetingResolver.resolve([a, b, c], preferredID: "c"), .target(c))
+        XCTAssertEqual(MeetingResolver.resolve([a, b], preferredID: "gone"), .target(b))
+        let b2 = MeetingCandidate(id: "b2", tool: .meet, title: "B2", isFrontmost: true)
+        XCTAssertEqual(MeetingResolver.resolve([b, b2]), .ambiguous([b, b2]))
+    }
+}
+
+final class ControlLabelTests: XCTestCase {
+    func testLabels() {
+        XCTAssertEqual(ControlLabels.micState(fromLabel: "Unmute (⌘+Shift+M)"), .muted)
+        XCTAssertEqual(ControlLabels.micState(fromLabel: "Mute (⌘+Shift+M)"), .unmuted)
+        XCTAssertEqual(ControlLabels.micState(fromLabel: "Mute mic"), .unmuted)
+        XCTAssertEqual(ControlLabels.micState(fromLabel: "Unmute audio"), .muted)
+        XCTAssertEqual(ControlLabels.micState(fromLabel: "オーディオのミュート解除"), .muted)
+        XCTAssertEqual(ControlLabels.micState(fromLabel: "マイクをミュート"), .unmuted)
+        XCTAssertEqual(ControlLabels.micState(fromLabel: "ミュート"), .unmuted)
+        XCTAssertEqual(ControlLabels.micState(fromLabel: "Turn on microphone"), .muted)
+        XCTAssertNil(ControlLabels.micState(fromLabel: "Mute all participants"))
+        XCTAssertNil(ControlLabels.micState(fromLabel: "Mute notifications"))
+        XCTAssertNil(ControlLabels.micState(fromLabel: "Mute speaker"))
+        XCTAssertNil(ControlLabels.micState(fromLabel: "Audio settings"))
+        XCTAssertNil(ControlLabels.micState(fromLabel: "Mute chat"))
+        XCTAssertTrue(ControlLabels.isLeave("Leave (⌘+Shift+H)"))
+        XCTAssertTrue(ControlLabels.isLeave("退出"))
+        XCTAssertFalse(ControlLabels.isLeave("Camera"))
+    }
+}
+
+final class FakeAdapter: MeetingAdapter, @unchecked Sendable {
+    let tool: MeetingTool = .teams
+    let lock = NSLock()
+    var candidates: [MeetingCandidate]
+    var states: [MuteState]  // returned in order; last repeats
+    var applyOnSet: MuteState?
+    var setCalls: [Bool] = []
+    var readError: AdapterError?
+    var setDelay: UInt64 = 0
+
+    init(candidates: [MeetingCandidate], states: [MuteState], applyOnSet: MuteState? = nil) {
+        self.candidates = candidates
+        self.states = states
+        self.applyOnSet = applyOnSet
+    }
+
+    func probe() async -> [MeetingCandidate] { lock.withLock { candidates } }
+
+    func readMuteState(_ id: String) async throws -> MuteState {
+        try lock.withLock {
+            if let readError { throw readError }
+            return states.count > 1 ? states.removeFirst() : states[0]
+        }
+    }
+
+    func setMuted(_ id: String, _ muted: Bool) async throws {
+        if setDelay > 0 { try? await Task.sleep(nanoseconds: setDelay) }
+        lock.withLock {
+            setCalls.append(muted)
+            if let applyOnSet { states = [applyOnSet] }
+        }
+    }
+}
+
+final class CoordinatorTests: XCTestCase {
+    let meeting = MeetingCandidate(id: "m", tool: .teams, title: "M", isFrontmost: false)
+
+    func coordinator(_ adapter: FakeAdapter) -> ActionCoordinator {
+        ActionCoordinator(adapters: [adapter], pollInterval: 0.1, confirmTimeout: 0.3, sleep: { _ in })
+    }
+
+    func testUnmutedBecomesMuted() async {
+        let adapter = FakeAdapter(candidates: [meeting], states: [.unmuted], applyOnSet: .muted)
+        let outcome = await coordinator(adapter).handlePress()
+        XCTAssertEqual(outcome, .confirmed(.muted, meeting))
+        XCTAssertEqual(adapter.setCalls, [true])
+    }
+
+    func testMutedBecomesUnmuted() async {
+        let adapter = FakeAdapter(candidates: [meeting], states: [.muted], applyOnSet: .unmuted)
+        let outcome = await coordinator(adapter).handlePress()
+        XCTAssertEqual(outcome, .confirmed(.unmuted, meeting))
+        XCTAssertEqual(adapter.setCalls, [false])
+    }
+
+    func testUnknownStateDoesNothing() async {
+        let adapter = FakeAdapter(candidates: [meeting], states: [.unknown])
+        let outcome = await coordinator(adapter).handlePress()
+        XCTAssertEqual(outcome, .failed(.stateUnknown, meeting))
+        XCTAssertTrue(adapter.setCalls.isEmpty)
+    }
+
+    func testExternalChangeToDesiredIsConfirmedWithoutFlippingBack() async {
+        let adapter = FakeAdapter(candidates: [meeting], states: [.unmuted, .muted])
+        let outcome = await coordinator(adapter).handlePress()
+        XCTAssertEqual(outcome, .confirmed(.muted, meeting))
+        XCTAssertTrue(adapter.setCalls.isEmpty)
+    }
+
+    func testTimeoutSendsToggleOnlyOnce() async {
+        let adapter = FakeAdapter(candidates: [meeting], states: [.unmuted])  // host blocks the change
+        let outcome = await coordinator(adapter).handlePress()
+        XCTAssertEqual(outcome, .failed(.timeout, meeting))
+        XCTAssertEqual(adapter.setCalls, [true])
+    }
+
+    func testTargetFixedWhenStateChangesDuringWait() async {
+        // unmuted → (set) → still unmuted → muted: desired stays muted
+        let adapter = FakeAdapter(candidates: [meeting], states: [.unmuted, .unmuted, .unmuted, .muted])
+        let outcome = await coordinator(adapter).handlePress()
+        XCTAssertEqual(outcome, .confirmed(.muted, meeting))
+        XCTAssertEqual(adapter.setCalls, [true])
+    }
+
+    func testMeetingLeft() async {
+        let adapter = FakeAdapter(candidates: [meeting], states: [.unmuted])
+        adapter.readError = .notInMeeting
+        let outcome = await coordinator(adapter).handlePress()
+        XCTAssertEqual(outcome, .failed(.meetingLeft, meeting))
+    }
+
+    func testNoMeetingAndAmbiguous() async {
+        let none = FakeAdapter(candidates: [], states: [.unmuted])
+        let noneOutcome = await coordinator(none).handlePress()
+        XCTAssertEqual(noneOutcome, .failed(.noMeeting, nil))
+
+        let other = MeetingCandidate(id: "n", tool: .teams, title: "N", isFrontmost: false)
+        let two = FakeAdapter(candidates: [meeting, other], states: [.unmuted])
+        let twoOutcome = await coordinator(two).handlePress()
+        XCTAssertEqual(twoOutcome, .failed(.ambiguous([meeting, other]), nil))
+        XCTAssertTrue(two.setCalls.isEmpty)
+    }
+
+    func testPreferredResolvesAmbiguity() async {
+        let other = MeetingCandidate(id: "n", tool: .teams, title: "N", isFrontmost: false)
+        let adapter = FakeAdapter(candidates: [meeting, other], states: [.muted], applyOnSet: .unmuted)
+        let c = coordinator(adapter)
+        await c.setPreferred("n")
+        let outcome = await c.handlePress()
+        XCTAssertEqual(outcome, .confirmed(.unmuted, other))
+    }
+
+    func testConcurrentPressIsBusyNotQueued() async {
+        let adapter = FakeAdapter(candidates: [meeting], states: [.unmuted], applyOnSet: .muted)
+        adapter.setDelay = 200_000_000
+        let c = coordinator(adapter)
+        async let first = c.handlePress()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        let second = await c.handlePress()
+        let firstOutcome = await first
+        XCTAssertEqual(second, .busy)
+        XCTAssertEqual(firstOutcome, .confirmed(.muted, meeting))
+        XCTAssertEqual(adapter.setCalls, [true])
+    }
+}

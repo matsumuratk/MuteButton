@@ -1,0 +1,4 @@
+.build/
+diagnostics/*.log
+diagnostics/*.plist
+*.pem
