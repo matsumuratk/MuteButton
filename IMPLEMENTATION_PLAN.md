@@ -235,7 +235,7 @@ Meet拡張は`chrome://extensions`のデベロッパーモードから`Extension
 
 ### 実機調査の結果（2026-11-04）
 
-- **ボタン入力と抑止**：AB Shutter3接続時に`remote connected suppression=seized`を記録。排他取得は成功している。OSの音量が変わらないことの目視確認は未記録。
+- **ボタン入力と抑止**：AB Shutter3接続時に`remote connected suppression=seized`を記録。排他取得は成功している。ボタン押下でOSの音量が変わらないことをユーザーが確認した（2026-11-04）。
 - **Teams（`com.microsoft.teams2` 26261.303.5165.1465）**：会議ウィンドウ（タイトルが会議名）を記録したところ、Webコンテンツ部分が「Web コンテンツ - プロファイル 2」というグループの下に空の`AXGroup`だけで、ボタンが1つも公開されていなかった。Chromium系WebViewは`AXManualAccessibility`を設定してからツリーを構築するため、設定直後の走査では空になる。
   - 対応：起動時・Teams起動時・メニュー表示時に`AXManualAccessibility`を設定し、初回は1.5秒待ってから走査する。画面構造の記録でも設定結果のコードを出力し、1.5秒待つ。
   - 次の確認：会議中にもう一度「Teams / Zoom の画面構造を記録」を実行し、`leave=true` `mic=[…]`になるか、マイク・退出ボタンの名前を確認する。
