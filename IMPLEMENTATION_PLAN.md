@@ -256,5 +256,5 @@ Meet拡張は`chrome://extensions`のデベロッパーモードから`Extension
 - Zoom 7.1.9。会議ウィンドウで`leave=true`、マイクは`自分のオーディオをミュートする | … (⇧⌘A) | audio`（ミュートOFF）を検出。退出ボタンは`退出 | 退出 (⌘W) | leave`。`Audio options`はミュート語を含まないため対象外。判定規則の変更は不要。
 - Zoomの操作バーのボタンは自分自身を子要素に含むため、同じボタンが走査上限まで重複していた。走査で訪問済み要素を除外するよう修正。
 - 参加者タイル（`AXTabGroup`）の名前に「ミュートされたコンピュータ オーディオ」が含まれ、記録に参加者名が残った。記録は操作部品の名前だけにし、キーワードを含まない語を`*`に置き換えるよう修正。
-- AB Shutter3は約10分操作がないとBluetooth接続が切れる（`remote disconnected`）。切断中の押下はアプリに届かない。
+- AB Shutter3は約10分操作がないとBluetooth接続が切れる（`remote disconnected`）。切断中の押下はアプリに届かない。- **動作確認**：2026-11-04 16:06 JST、Zoom会議でボタン押下により`confirmed tool=zoom state=unmuted`、続けて`state=muted`を記録。ON/OFFの両方向で切替と読取確認が成功し、ユーザーが確認音とともに動作を確認した。
 
