@@ -25,6 +25,20 @@ public enum ControlLabels {
         return nil
     }
 
+    /// Classifies each accessibility attribute separately, then combines them conservatively:
+    /// any excluded attribute or any disagreement disqualifies the control.
+    public static func micState(fromLabels labels: [String]) -> MuteState? {
+        let present = labels.map { $0.lowercased() }.filter { !$0.isEmpty }
+        guard !present.contains(where: { label in excluded.contains(where: label.contains) }) else { return nil }
+        let states = Set(present.compactMap { micState(fromLabel: $0) })
+        guard let state = states.first else { return nil }
+        return states.count == 1 ? state : .unknown
+    }
+
+    public static func isLeave(labels: [String]) -> Bool {
+        labels.contains(where: isLeave)
+    }
+
     public static func isLeave(_ raw: String) -> Bool {
         let label = raw.lowercased()
         return leaveWords.contains(where: label.contains)

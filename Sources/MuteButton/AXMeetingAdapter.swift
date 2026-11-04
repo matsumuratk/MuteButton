@@ -22,12 +22,11 @@ enum AX {
         (value(element, attribute) as? [AXUIElement]) ?? []
     }
 
-    /// Every text a control exposes for its name, joined so label rules can match any of them.
-    static func label(_ element: AXUIElement) -> String {
+    /// Every text a control exposes for its name, kept separate so each is classified on its own.
+    static func labels(_ element: AXUIElement) -> [String] {
         [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXIdentifierAttribute]
             .compactMap { string(element, $0) }
             .filter { !$0.isEmpty }
-            .joined(separator: " | ")
     }
 
     static func walkDepthFirst(_ element: AXUIElement, depth: Int = 0, budget: inout Int, visit: (AXUIElement, Int) -> Void) {
@@ -65,14 +64,23 @@ final class AXMeetingAdapter: MeetingAdapter, @unchecked Sendable {
     let tool: MeetingTool
     private let bundleIDs: [String]
     private let queue: DispatchQueue
-    private var windows: [String: AXUIElement] = [:]  // accessed on `queue` only
+    // Accessed on `queue` only.
+    private var windows: [String: AXUIElement] = [:]
+    private var enabledPIDs: Set<pid_t> = []
 
     static let controlRoles: Set<String> = [kAXButtonRole, kAXCheckBoxRole, "AXToggle", kAXMenuButtonRole, kAXPopUpButtonRole]
+    /// Chromium-based web content (Teams 2 meeting windows) builds its tree only after this is set,
+    /// and needs a moment before the controls appear.
+    static let enableDelay: TimeInterval = 1.5
 
     init(tool: MeetingTool, bundleIDs: [String]) {
         self.tool = tool
         self.bundleIDs = bundleIDs
         queue = DispatchQueue(label: "MuteButton.AX.\(tool.rawValue)")
+    }
+
+    func handles(bundleID: String?) -> Bool {
+        bundleID.map(bundleIDs.contains) ?? false
     }
 
     private func onQueue<T>(_ work: @escaping () throws -> T) async throws -> T {
@@ -85,30 +93,48 @@ final class AXMeetingAdapter: MeetingAdapter, @unchecked Sendable {
         bundleIDs.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
     }
 
+    /// Turns on the apps' web accessibility ahead of the first press (call at launch and when the app starts).
+    func prepare() {
+        guard AXIsProcessTrusted() else { return }
+        let apps = runningApps
+        queue.async { [self] in
+            for app in apps { _ = enable(app.processIdentifier) }
+        }
+    }
+
+    /// Returns true when accessibility was newly enabled for `pid` (its tree may not be ready yet).
+    @discardableResult
+    private func enable(_ pid: pid_t) -> Bool {
+        let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, 1.0)
+        guard !enabledPIDs.contains(pid) else { return false }
+        enabledPIDs.insert(pid)
+        AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        return true
+    }
+
     func probe() async -> [MeetingCandidate] {
         guard AXIsProcessTrusted() else { return [] }
         let apps = runningApps
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         return (try? await onQueue { [self] in
             windows.removeAll()
+            if apps.map({ enable($0.processIdentifier) }).contains(true) {
+                Thread.sleep(forTimeInterval: Self.enableDelay)
+            }
             var found: [MeetingCandidate] = []
             for app in apps {
                 let appElement = AXUIElementCreateApplication(app.processIdentifier)
-                AXUIElementSetMessagingTimeout(appElement, 1.0)
-                // Electron/Chromium-based builds only expose their tree when asked.
-                AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
                 let focused = AX.element(appElement, kAXFocusedWindowAttribute)
                 for window in AX.children(appElement, kAXWindowsAttribute) {
                     let scan = Self.scan(window)
-                    guard scan.hasLeave, !scan.micStates.isEmpty else { continue }
-                    let id = "\(tool.rawValue):\(app.processIdentifier):\(CFHash(window))"
+                    guard scan.inMeeting else { continue }
+                    let title = AX.string(window, kAXTitleAttribute) ?? ""
+                    // The title is part of the identity so a reused window showing another meeting is not the same target.
+                    let id = "\(tool.rawValue):\(app.processIdentifier):\(CFHash(window)):\(EventLog.anonymise(title))"
                     windows[id] = window
                     let isFront = app.processIdentifier == frontPID && focused.map { CFEqual($0, window) } == true
-                    found.append(MeetingCandidate(
-                        id: id, tool: tool,
-                        title: AX.string(window, kAXTitleAttribute) ?? tool.displayName,
-                        isFrontmost: isFront
-                    ))
+                    found.append(MeetingCandidate(id: id, tool: tool, title: title.isEmpty ? tool.displayName : title, isFrontmost: isFront))
                 }
             }
             return found
@@ -118,17 +144,18 @@ final class AXMeetingAdapter: MeetingAdapter, @unchecked Sendable {
     func readMuteState(_ id: String) async throws -> MuteState {
         try await onQueue { [self] in
             let scan = Self.scan(try window(for: id))
-            guard scan.hasLeave, !scan.micStates.isEmpty else { throw AdapterError.notInMeeting }
-            return Self.combined(scan.micStates.map(\.state))
+            guard scan.inMeeting else { throw AdapterError.notInMeeting }
+            return scan.state
         }
     }
 
     func setMuted(_ id: String, _ muted: Bool) async throws {
         try await onQueue { [self] in
             let scan = Self.scan(try window(for: id))
-            guard scan.hasLeave else { throw AdapterError.notInMeeting }
-            guard let control = scan.micStates.first else { throw AdapterError.controlNotFound }
-            if control.state == (muted ? .muted : .unmuted) { return }
+            guard scan.inMeeting else { throw AdapterError.notInMeeting }
+            // Act only when every mic control agrees; never pick one of several conflicting controls.
+            guard scan.state != .unknown, let control = scan.micControls.first else { throw AdapterError.controlNotFound }
+            if scan.state == (muted ? .muted : .unmuted) { return }
             let result = AXUIElementPerformAction(control.element, kAXPressAction as CFString)
             if result == .apiDisabled { throw AdapterError.permissionDenied }
             guard result == .success else { throw AdapterError.actionFailed("ax-\(result.rawValue)") }
@@ -139,10 +166,11 @@ final class AXMeetingAdapter: MeetingAdapter, @unchecked Sendable {
         guard AXIsProcessTrusted() else { throw AdapterError.permissionDenied }
         guard let window = windows[id] else { throw AdapterError.notInMeeting }
         let parts = id.split(separator: ":")
-        guard parts.count == 3, let pid = pid_t(parts[1]) else { throw AdapterError.notInMeeting }
-        // Confirm the window still belongs to the running app before trusting the cached element.
+        guard parts.count == 4, let pid = pid_t(parts[1]) else { throw AdapterError.notInMeeting }
+        // Confirm the window still belongs to the running app and still shows the same meeting.
         let current = AX.children(AXUIElementCreateApplication(pid), kAXWindowsAttribute)
-        guard current.contains(where: { CFEqual($0, window) }) else { throw AdapterError.notInMeeting }
+        guard current.contains(where: { CFEqual($0, window) }),
+              EventLog.anonymise(AX.string(window, kAXTitleAttribute) ?? "") == parts[3] else { throw AdapterError.notInMeeting }
         return window
     }
 
@@ -153,17 +181,23 @@ final class AXMeetingAdapter: MeetingAdapter, @unchecked Sendable {
 
     struct Scan {
         var hasLeave = false
-        var micStates: [MicControl] = []
+        var micControls: [MicControl] = []
+        var inMeeting: Bool { hasLeave && !micControls.isEmpty }
+        /// Conflicting mic controls in one window cannot be trusted.
+        var state: MuteState {
+            let unique = Set(micControls.map(\.state))
+            return unique.count == 1 ? unique.first! : .unknown
+        }
     }
 
     static func scan(_ window: AXUIElement) -> Scan {
         var scan = Scan()
         AX.walk(window) { element, _ in
             guard let role = AX.string(element, kAXRoleAttribute), controlRoles.contains(role) else { return true }
-            let label = AX.label(element)
-            if let state = ControlLabels.micState(fromLabel: label) {
-                scan.micStates.append(MicControl(element: element, state: state))
-            } else if ControlLabels.isLeave(label) {
+            let labels = AX.labels(element)
+            if let state = ControlLabels.micState(fromLabels: labels) {
+                scan.micControls.append(MicControl(element: element, state: state))
+            } else if ControlLabels.isLeave(labels: labels) {
                 scan.hasLeave = true
             }
             return true
@@ -171,30 +205,41 @@ final class AXMeetingAdapter: MeetingAdapter, @unchecked Sendable {
         return scan
     }
 
-    /// Conflicting mic controls in one window cannot be trusted.
-    static func combined(_ states: [MuteState]) -> MuteState {
-        let unique = Set(states)
-        return unique.count == 1 ? unique.first! : .unknown
+    /// Words worth keeping in the structure dump. Other labels are reduced to their length so
+    /// meeting names, participants, chat and URLs are never written to disk.
+    static let dumpKeywords = [
+        "mute", "unmute", "mic", "audio", "leave", "end", "hang", "camera", "video", "share", "call", "meeting",
+        "ミュート", "マイク", "音声", "オーディオ", "退出", "終了", "切断", "カメラ", "ビデオ", "共有", "通話", "会議", "ミーティング",
+    ]
+
+    static func redact(_ label: String) -> String {
+        let lower = label.lowercased()
+        guard label.count <= 60, dumpKeywords.contains(where: lower.contains), !lower.contains("@"), !lower.contains("http") else {
+            return "<\(label.count)>"
+        }
+        return label
     }
 
-    /// Writes the control tree of each window for screen-structure investigation (plan step 3).
+    /// Writes a redacted control tree of each window for screen-structure investigation (plan step 3).
     func dump() -> String {
         var out = ""
         for app in runningApps {
-            let appElement = AXUIElementCreateApplication(app.processIdentifier)
+            let pid = app.processIdentifier
+            let appElement = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(appElement, 2.0)
-            AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-            out += "# \(app.bundleIdentifier ?? "?") pid=\(app.processIdentifier) version=\(app.bundleURL.flatMap { Bundle(url: $0)?.infoDictionary?["CFBundleShortVersionString"] as? String } ?? "?")\n"
-            let roots = AX.children(appElement, kAXWindowsAttribute) + [AX.element(appElement, kAXMenuBarAttribute)].compactMap { $0 }
-            for root in roots {
-                let scan = Self.scan(root)
-                out += "## \(AX.string(root, kAXRoleAttribute) ?? "?") title=\(AX.string(root, kAXTitleAttribute) ?? "") leave=\(scan.hasLeave) mic=\(scan.micStates.map(\.state.rawValue))\n"
-                AX.walkDepthFirst(root) { element, depth in
+            let enableResult = AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+            queue.sync { _ = enabledPIDs.insert(pid) }
+            Thread.sleep(forTimeInterval: Self.enableDelay)
+            let version = app.bundleURL.flatMap { Bundle(url: $0)?.infoDictionary?["CFBundleShortVersionString"] as? String } ?? "?"
+            out += "# \(app.bundleIdentifier ?? "?") version=\(version) AXManualAccessibility=\(enableResult.rawValue)\n"
+            for (index, window) in AX.children(appElement, kAXWindowsAttribute).enumerated() {
+                let scan = Self.scan(window)
+                out += "## window \(index) leave=\(scan.hasLeave) mic=\(scan.micControls.map(\.state.rawValue))\n"
+                AX.walkDepthFirst(window) { element, depth in
                     let role = AX.string(element, kAXRoleAttribute) ?? "?"
                     let subrole = AX.string(element, kAXSubroleAttribute).map { "/\($0)" } ?? ""
-                    let value = AX.value(element, kAXValueAttribute).map { " value=\(String(describing: $0).prefix(40))" } ?? ""
-                    let label = AX.label(element)
-                    out += String(repeating: "  ", count: min(depth, 40)) + "\(role)\(subrole) [\(label)]\(value)\n"
+                    let labels = AX.labels(element).map(Self.redact).joined(separator: " | ")
+                    out += String(repeating: "  ", count: min(depth, 40)) + "\(role)\(subrole) [\(labels)]\n"
                 }
             }
         }

@@ -31,18 +31,36 @@ if (!window.__muteButtonMeet) {
     return null;
   }
 
-  function read() {
-    const mic = micButton();
-    return { inCall: !!(leaveButton() && mic), muted: micState(mic), title: document.title };
+  // A new session id each time this tab joins a call (or moves to another meeting URL), so an
+  // operation aimed at one meeting is never applied to the next one in the same tab.
+  let session = null;
+  let sessionPath = null;
+  function track() {
+    const inCall = !!(leaveButton() && micButton());
+    if (!inCall) {
+      session = null;
+    } else if (!session || sessionPath !== location.pathname) {
+      session = crypto.randomUUID();
+      sessionPath = location.pathname;
+    }
+    return inCall;
+  }
+  setInterval(track, 300);
+
+  function read(expectedSession) {
+    const inCall = track() && (!expectedSession || expectedSession === session);
+    return { inCall, session: inCall ? session : null, muted: micState(micButton()), title: document.title };
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    const state = read();
+    const state = read(msg.session);
     if (msg.type === "read") {
       sendResponse(state);
     } else if (msg.type === "set") {
-      if (!state.inCall) {
+      if (!state.inCall || !msg.session) {
         sendResponse({ ...state, ok: false, error: "not-in-call" });
+      } else if (!(Date.now() <= msg.expiresAt)) {
+        sendResponse({ ...state, ok: false, error: "expired" });
       } else if (state.muted === null) {
         sendResponse({ ...state, ok: false, error: "state-unknown" });
       } else {

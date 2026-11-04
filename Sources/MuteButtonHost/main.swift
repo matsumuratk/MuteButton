@@ -50,7 +50,8 @@ func connectToApp() -> Int32 {
     let result = withUnsafePointer(to: &address) {
         $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
     }
-    if result != 0 {
+    // Only relay to the real MuteButton app, not to whatever process grabbed the socket path.
+    if result != 0 || !PeerCheck.peerIsSigned(fd: fd, identifier: "jp.ex-ture.MuteButton") {
         close(fd)
         return -1
     }

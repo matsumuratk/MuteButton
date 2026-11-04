@@ -26,7 +26,10 @@ function connect() {
   port.postMessage({ type: "hello", browser: browserName() });
 }
 
+// Only read-only messages may be retried. A "set" whose response was lost may already have clicked,
+// so resending it could reverse the change.
 async function toTab(tabId, message) {
+  if (message.type === "set") return await chrome.tabs.sendMessage(tabId, message);
   try {
     return await chrome.tabs.sendMessage(tabId, message);
   } catch (e) {
@@ -52,6 +55,7 @@ async function handle(msg) {
             return {
               tabId: tab.id,
               inCall: !!state.inCall,
+              session: state.session,
               muted: state.muted,
               title: state.title,
               focused: !!(tab.active && focusedWindow && focusedWindow.focused && focusedWindow.id === tab.windowId),
@@ -66,7 +70,10 @@ async function handle(msg) {
     if (msg.type === "read" || msg.type === "set") {
       const tab = await chrome.tabs.get(msg.tabId).catch(() => null);
       if (!tab || !tab.url || !tab.url.startsWith("https://meet.google.com/")) return { error: "tab-gone" };
-      return await withTimeout(toTab(msg.tabId, { type: msg.type, muted: msg.muted }), 1000);
+      // The content script re-checks the session and expiry itself, so a message delivered after this
+      // timeout cannot act on a different meeting or after the app gave up.
+      const message = { type: msg.type, session: msg.session, muted: msg.muted, expiresAt: msg.expiresAt };
+      return await withTimeout(toTab(msg.tabId, message), 1000);
     }
     return { error: "unknown-type" };
   } catch (e) {

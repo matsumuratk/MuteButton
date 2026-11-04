@@ -84,6 +84,16 @@ final class ControlLabelTests: XCTestCase {
         XCTAssertTrue(ControlLabels.isLeave("退出"))
         XCTAssertFalse(ControlLabels.isLeave("Camera"))
     }
+
+    func testAttributesClassifiedSeparately() {
+        // Joined, "Mute | Mute" would fail the bare-label rule.
+        XCTAssertEqual(ControlLabels.micState(fromLabels: ["Mute", "Mute"]), .unmuted)
+        XCTAssertEqual(ControlLabels.micState(fromLabels: ["Unmute", "", "toolbar-btn-7"]), .muted)
+        XCTAssertEqual(ControlLabels.micState(fromLabels: ["Mute", "Unmute (⌘+Shift+M)"]), .unknown)
+        XCTAssertNil(ControlLabels.micState(fromLabels: ["Mute", "Mute all participants"]))
+        XCTAssertNil(ControlLabels.micState(fromLabels: ["Share", "share-button"]))
+        XCTAssertTrue(ControlLabels.isLeave(labels: ["", "退出"]))
+    }
 }
 
 final class FakeAdapter: MeetingAdapter, @unchecked Sendable {
@@ -95,6 +105,7 @@ final class FakeAdapter: MeetingAdapter, @unchecked Sendable {
     var setCalls: [Bool] = []
     var readError: AdapterError?
     var setDelay: UInt64 = 0
+    var readDelay: UInt64 = 0
 
     init(candidates: [MeetingCandidate], states: [MuteState], applyOnSet: MuteState? = nil) {
         self.candidates = candidates
@@ -105,7 +116,8 @@ final class FakeAdapter: MeetingAdapter, @unchecked Sendable {
     func probe() async -> [MeetingCandidate] { lock.withLock { candidates } }
 
     func readMuteState(_ id: String) async throws -> MuteState {
-        try lock.withLock {
+        if readDelay > 0 { try? await Task.sleep(nanoseconds: readDelay) }
+        return try lock.withLock {
             if let readError { throw readError }
             return states.count > 1 ? states.removeFirst() : states[0]
         }
@@ -209,5 +221,26 @@ final class CoordinatorTests: XCTestCase {
         XCTAssertEqual(second, .busy)
         XCTAssertEqual(firstOutcome, .confirmed(.muted, meeting))
         XCTAssertEqual(adapter.setCalls, [true])
+    }
+
+    func testConfirmationDeadlineIncludesReadTime() async {
+        // Each read takes 0.2s and keeps returning the old state; the 0.3s deadline must still hold.
+        let adapter = FakeAdapter(candidates: [meeting], states: [.unmuted])
+        let c = ActionCoordinator(adapters: [adapter], pollInterval: 0.05, confirmTimeout: 0.3, readTimeout: 1)
+        adapter.readDelay = 200_000_000
+        let start = Date()
+        let outcome = await c.handlePress()
+        XCTAssertEqual(outcome, .failed(.timeout, meeting))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.2)  // two pre-reads (0.4s) + ~0.3s confirmation
+        XCTAssertEqual(adapter.setCalls, [true])
+    }
+
+    func testHungReadTimesOut() async {
+        let adapter = FakeAdapter(candidates: [meeting], states: [.unmuted])
+        adapter.readDelay = 5_000_000_000
+        let c = ActionCoordinator(adapters: [adapter], readTimeout: 0.2)
+        let outcome = await c.handlePress()
+        XCTAssertEqual(outcome, .failed(.timeout, meeting))
+        XCTAssertTrue(adapter.setCalls.isEmpty)
     }
 }

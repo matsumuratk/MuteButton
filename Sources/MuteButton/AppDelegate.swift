@@ -37,6 +37,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         output.start()
         meet.start()
 
+        teams.prepare()
+        zoom.prepare()
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self, let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            for adapter in [self.teams, self.zoom] where adapter.handles(bundleID: app.bundleIdentifier) {
+                // Give the app time to open its windows before enabling web accessibility.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { adapter.prepare() }
+            }
+        }
+
         if !RemoteInput.accessGranted { _ = RemoteInput.requestAccess() }
         remote.start()
         EventLog.shared.write("launch")
@@ -118,6 +128,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        teams.prepare()  // no-op once enabled; covers accessibility granted after launch
+        zoom.prepare()
         let suppression: String
         switch remote.suppression {
         case .seized: suppression = "音量操作の抑止: 有効"

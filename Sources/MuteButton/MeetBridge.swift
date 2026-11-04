@@ -9,6 +9,7 @@ final class MeetBridge: MeetingAdapter, @unchecked Sendable {
     static let socketURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/MuteButton/meet.sock")
     static let browserBundleIDs = ["chrome": "com.google.Chrome", "edge": "com.microsoft.edgemac"]
+    static let hostIdentifier = "jp.ex-ture.MuteButton.Host"
 
     var onChange: (() -> Void)?
 
@@ -17,7 +18,7 @@ final class MeetBridge: MeetingAdapter, @unchecked Sendable {
         let fd: Int32
         var source: DispatchSourceRead?
         var buffer = Data()
-        var browser = "unknown"
+        var browser: String?  // set by the hello handshake; no requests before it
         init(id: Int, fd: Int32) {
             self.id = id
             self.fd = fd
@@ -34,7 +35,7 @@ final class MeetBridge: MeetingAdapter, @unchecked Sendable {
 
     /// Browsers whose extension is currently connected (e.g. ["chrome"]).
     var connectedBrowsers: [String] {
-        queue.sync { connections.values.map(\.browser).sorted() }
+        queue.sync { connections.values.compactMap(\.browser).sorted() }
     }
 
     func start() {
@@ -69,6 +70,13 @@ final class MeetBridge: MeetingAdapter, @unchecked Sendable {
     private func accept(on listenFD: Int32) {
         let fd = Darwin.accept(listenFD, nil, nil)
         guard fd >= 0 else { return }
+        guard PeerCheck.peerIsSigned(fd: fd, identifier: Self.hostIdentifier) else {
+            EventLog.shared.write("meet rejected unsigned peer")
+            close(fd)
+            return
+        }
+        // Non-blocking: a peer that stops reading must never stall this queue (and with it every timeout).
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
         var noSigPipe: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
         let connection = Connection(id: nextConnectionID, fd: fd)
@@ -84,6 +92,7 @@ final class MeetBridge: MeetingAdapter, @unchecked Sendable {
     private func read(_ connection: Connection) {
         var chunk = [UInt8](repeating: 0, count: 65536)
         let count = Darwin.read(connection.fd, &chunk, chunk.count)
+        if count < 0, errno == EAGAIN || errno == EINTR { return }
         guard count > 0 else { return drop(connection) }
         connection.buffer.append(contentsOf: chunk[0..<count])
         while connection.buffer.count >= 4 {
@@ -100,10 +109,13 @@ final class MeetBridge: MeetingAdapter, @unchecked Sendable {
 
     private func handle(_ message: Reply, from connection: Connection) {
         if message["type"] as? String == "hello" {
-            connection.browser = message["browser"] as? String ?? "unknown"
+            let browser = message["browser"] as? String
+            connection.browser = browser.flatMap { Self.browserBundleIDs[$0] == nil ? nil : $0 }
             return notify()
         }
-        if let id = message["id"] as? Int, let waiting = pending.removeValue(forKey: id) {
+        // A reply is accepted only from the connection its request was sent on.
+        if let id = message["id"] as? Int, let waiting = pending[id], waiting.connection == connection.id {
+            pending[id] = nil
             waiting.continuation.resume(returning: message)
         }
     }
@@ -127,15 +139,19 @@ final class MeetBridge: MeetingAdapter, @unchecked Sendable {
         guard let body = try? JSONSerialization.data(withJSONObject: message) else { return false }
         var frame = Data((0..<4).map { UInt8(truncatingIfNeeded: body.count >> (8 * $0)) })
         frame.append(body)
-        return frame.withUnsafeBytes { raw in
+        // Frames are small; if the socket buffer cannot take one whole frame the peer is stalled, so drop it.
+        let complete = frame.withUnsafeBytes { raw in
             var offset = 0
             while offset < raw.count {
                 let written = write(connection.fd, raw.baseAddress! + offset, raw.count - offset)
+                if written < 0, errno == EINTR { continue }
                 if written <= 0 { return false }
                 offset += written
             }
             return true
         }
+        if !complete { drop(connection) }
+        return complete
     }
 
     private func request(_ connectionID: Int, _ payload: Reply, timeout: TimeInterval = 1.5) async throws -> Reply {
@@ -150,8 +166,8 @@ final class MeetBridge: MeetingAdapter, @unchecked Sendable {
                 var message = payload
                 message["id"] = id
                 guard send(message, to: connection) else {
-                    pending[id] = nil
-                    continuation.resume(throwing: AdapterError.disconnected)
+                    // drop() already failed this request if it was registered.
+                    pending.removeValue(forKey: id)?.continuation.resume(throwing: AdapterError.disconnected)
                     return
                 }
                 queue.asyncAfter(deadline: .now() + timeout) { [self] in
@@ -161,14 +177,16 @@ final class MeetBridge: MeetingAdapter, @unchecked Sendable {
         }
     }
 
-    private static func parse(_ id: String) throws -> (connection: Int, tab: Int) {
+    /// Candidate ids are meet:<connection>:<tab>:<session>. The session is generated by the content
+    /// script each time the tab joins a call, so a new meeting in the same tab is a different target.
+    private static func parse(_ id: String) throws -> (connection: Int, tab: Int, session: String) {
         let parts = id.split(separator: ":")
-        guard parts.count == 3, let connection = Int(parts[1]), let tab = Int(parts[2]) else { throw AdapterError.notInMeeting }
-        return (connection, tab)
+        guard parts.count == 4, let connection = Int(parts[1]), let tab = Int(parts[2]) else { throw AdapterError.notInMeeting }
+        return (connection, tab, String(parts[3]))
     }
 
     func probe() async -> [MeetingCandidate] {
-        let browsers = queue.sync { connections.mapValues(\.browser) }
+        let browsers = queue.sync { connections.compactMapValues(\.browser) }
         let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         var found: [MeetingCandidate] = []
         for (connectionID, browser) in browsers {
@@ -176,9 +194,10 @@ final class MeetBridge: MeetingAdapter, @unchecked Sendable {
                   let tabs = reply["tabs"] as? [Reply] else { continue }
             let browserIsFront = Self.browserBundleIDs[browser] == frontBundle
             for tab in tabs where tab["inCall"] as? Bool == true {
-                guard let tabID = tab["tabId"] as? Int else { continue }
+                guard let tabID = tab["tabId"] as? Int, let session = tab["session"] as? String,
+                      !session.isEmpty, !session.contains(":") else { continue }
                 found.append(MeetingCandidate(
-                    id: "meet:\(connectionID):\(tabID)", tool: .meet,
+                    id: "meet:\(connectionID):\(tabID):\(session)", tool: .meet,
                     title: tab["title"] as? String ?? "Google Meet",
                     isFrontmost: browserIsFront && tab["focused"] as? Bool == true
                 ))
@@ -189,7 +208,7 @@ final class MeetBridge: MeetingAdapter, @unchecked Sendable {
 
     func readMuteState(_ id: String) async throws -> MuteState {
         let target = try Self.parse(id)
-        let reply = try await request(target.connection, ["type": "read", "tabId": target.tab])
+        let reply = try await request(target.connection, ["type": "read", "tabId": target.tab, "session": target.session])
         guard reply["error"] == nil, reply["inCall"] as? Bool == true else { throw AdapterError.notInMeeting }
         switch reply["muted"] as? Bool {
         case true?: return .muted
@@ -200,7 +219,15 @@ final class MeetBridge: MeetingAdapter, @unchecked Sendable {
 
     func setMuted(_ id: String, _ muted: Bool) async throws {
         let target = try Self.parse(id)
-        let reply = try await request(target.connection, ["type": "set", "tabId": target.tab, "muted": muted])
+        let timeout: TimeInterval = 1.5
+        // The content script refuses to click after this wall-clock time, so a late delivery never acts
+        // after the app has already reported failure.
+        let expiresAt = (Date().timeIntervalSince1970 + timeout - 0.3) * 1000
+        let reply = try await request(
+            target.connection,
+            ["type": "set", "tabId": target.tab, "session": target.session, "muted": muted, "expiresAt": expiresAt],
+            timeout: timeout
+        )
         guard reply["inCall"] as? Bool != false, reply["error"] as? String != "tab-gone" else { throw AdapterError.notInMeeting }
         guard reply["ok"] as? Bool == true else {
             throw AdapterError.actionFailed(reply["error"] as? String ?? "meet")

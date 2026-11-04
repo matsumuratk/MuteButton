@@ -33,7 +33,9 @@ public actor ActionCoordinator {
     private let adapters: [MeetingTool: any MeetingAdapter]
     private let pollInterval: TimeInterval
     private let confirmTimeout: TimeInterval
+    private let readTimeout: TimeInterval
     private let sleep: @Sendable (TimeInterval) async -> Void
+    private let now: @Sendable () -> TimeInterval
     private var busy = false
     private var preferredID: String?
 
@@ -41,12 +43,16 @@ public actor ActionCoordinator {
         adapters: [any MeetingAdapter],
         pollInterval: TimeInterval = 0.15,
         confirmTimeout: TimeInterval = 3,
-        sleep: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
+        readTimeout: TimeInterval = 2,
+        sleep: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
+        now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.adapters = Dictionary(adapters.map { ($0.tool, $0) }, uniquingKeysWith: { first, _ in first })
         self.pollInterval = pollInterval
         self.confirmTimeout = confirmTimeout
+        self.readTimeout = readTimeout
         self.sleep = sleep
+        self.now = now
     }
 
     public func setPreferred(_ id: String?) {
@@ -79,21 +85,24 @@ public actor ActionCoordinator {
         guard let adapter = adapters[target.tool] else { return .failed(.noMeeting, nil) }
 
         do {
-            guard let desired = try await adapter.readMuteState(target.id).opposite else {
+            let id = target.id
+            guard let desired = try await withDeadline(readTimeout, { try await adapter.readMuteState(id) }).opposite else {
                 return .failed(.stateUnknown, target)
             }
             // The target is fixed for this press; if someone already flipped it, confirm instead of flipping back.
-            let latest = try await adapter.readMuteState(target.id)
+            let latest = try await withDeadline(readTimeout) { try await adapter.readMuteState(id) }
             if latest == desired { return .confirmed(desired, target) }
             guard latest != .unknown else { return .failed(.stateUnknown, target) }
 
-            try await adapter.setMuted(target.id, desired == .muted)
+            try await withDeadline(readTimeout) { try await adapter.setMuted(id, desired == .muted) }
 
-            // Only read while waiting; never resend the toggle.
-            let attempts = max(1, Int((confirmTimeout / pollInterval).rounded(.up)))
-            for _ in 0..<attempts {
-                await sleep(pollInterval)
-                if try await adapter.readMuteState(target.id) == desired {
+            // Only read while waiting; never resend the toggle. The deadline counts elapsed time, reads included.
+            let deadline = now() + confirmTimeout
+            while now() < deadline {
+                await sleep(min(pollInterval, max(0, deadline - now())))
+                let remaining = deadline - now()
+                guard remaining > 0 else { break }
+                if try await withDeadline(remaining, { try await adapter.readMuteState(id) }) == desired {
                     return .confirmed(desired, target)
                 }
             }
@@ -111,6 +120,37 @@ public actor ActionCoordinator {
         case .permissionDenied: return .permission
         case .timeout: return .timeout
         default: return .adapter(error.code)
+        }
+    }
+}
+
+private final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func claim() -> Bool {
+        lock.withLock {
+            defer { done = true }
+            return !done
+        }
+    }
+}
+
+/// Runs `operation` but stops waiting after `seconds`. The operation itself is not cancelled,
+/// so adapters must not perform side effects late (Meet checks an expiry before clicking).
+func withDeadline<T: Sendable>(_ seconds: TimeInterval, _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+    let once = Once()
+    return try await withCheckedThrowingContinuation { continuation in
+        Task {
+            do {
+                let value = try await operation()
+                if once.claim() { continuation.resume(returning: value) }
+            } catch {
+                if once.claim() { continuation.resume(throwing: error) }
+            }
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+            if once.claim() { continuation.resume(throwing: AdapterError.timeout) }
         }
     }
 }
