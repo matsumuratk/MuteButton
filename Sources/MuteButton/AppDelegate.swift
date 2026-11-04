@@ -47,6 +47,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
+        // Keeps Teams meeting windows' accessibility trees built so a press does not hit an empty first scan.
+        Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            self?.teams.prepare()
+            self?.zoom.prepare()
+        }
+
         if !RemoteInput.accessGranted { _ = RemoteInput.requestAccess() }
         remote.start()
         EventLog.shared.write("launch")

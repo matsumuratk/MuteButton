@@ -72,9 +72,10 @@ final class AXMeetingAdapter: MeetingAdapter, @unchecked Sendable {
     private var enabledPIDs: Set<pid_t> = []
 
     static let controlRoles: Set<String> = [kAXButtonRole, kAXCheckBoxRole, "AXToggle", kAXMenuButtonRole, kAXPopUpButtonRole]
-    /// Chromium-based web content (Teams 2 meeting windows) builds its tree only after this is set,
-    /// and needs a moment before the controls appear.
+    /// Teams 2 web content returns empty groups to the first query of a window and builds its tree
+    /// afterwards, so windows are scanned ahead of time and an empty first result is rescanned once.
     static let enableDelay: TimeInterval = 1.5
+    static let rescanDelay: TimeInterval = 1.0
 
     init(tool: MeetingTool, bundleIDs: [String]) {
         self.tool = tool
@@ -96,12 +97,18 @@ final class AXMeetingAdapter: MeetingAdapter, @unchecked Sendable {
         bundleIDs.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
     }
 
-    /// Turns on the apps' web accessibility ahead of the first press (call at launch and when the app starts).
+    /// Enables web accessibility and touches every window so its tree is built before the next press.
+    /// Call at launch, when the app starts, and periodically (new meeting windows need it too).
     func prepare() {
         guard AXIsProcessTrusted() else { return }
         let apps = runningApps
         queue.async { [self] in
-            for app in apps { _ = enable(app.processIdentifier) }
+            for app in apps {
+                enable(app.processIdentifier)
+                for window in AX.children(AXUIElementCreateApplication(app.processIdentifier), kAXWindowsAttribute) {
+                    _ = Self.scan(window)
+                }
+            }
         }
     }
 
@@ -129,8 +136,15 @@ final class AXMeetingAdapter: MeetingAdapter, @unchecked Sendable {
             for app in apps {
                 let appElement = AXUIElementCreateApplication(app.processIdentifier)
                 let focused = AX.element(appElement, kAXFocusedWindowAttribute)
-                for window in AX.children(appElement, kAXWindowsAttribute) {
-                    let scan = Self.scan(window)
+                let appWindows = AX.children(appElement, kAXWindowsAttribute)
+                var scans = appWindows.map(Self.scan)
+                if tool == .teams, !appWindows.isEmpty, !scans.contains(where: \.inMeeting) {
+                    // The first query may have only started building the tree (Teams web content only;
+                    // Zoom is native, so it never pays this delay).
+                    Thread.sleep(forTimeInterval: Self.rescanDelay)
+                    scans = appWindows.map(Self.scan)
+                }
+                for (window, scan) in zip(appWindows, scans) {
                     guard scan.inMeeting else { continue }
                     let title = AX.string(window, kAXTitleAttribute) ?? ""
                     // The title is part of the identity so a reused window showing another meeting is not the same target.
@@ -247,6 +261,7 @@ final class AXMeetingAdapter: MeetingAdapter, @unchecked Sendable {
             AXUIElementSetMessagingTimeout(appElement, 2.0)
             let enableResult = AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
             queue.sync { _ = enabledPIDs.insert(pid) }
+            AX.children(appElement, kAXWindowsAttribute).forEach { _ = Self.scan($0) }
             Thread.sleep(forTimeInterval: Self.enableDelay)
             let version = app.bundleURL.flatMap { Bundle(url: $0)?.infoDictionary?["CFBundleShortVersionString"] as? String } ?? "?"
             out += "# \(app.bundleIdentifier ?? "?") version=\(version) AXManualAccessibility=\(enableResult.rawValue)\n"
