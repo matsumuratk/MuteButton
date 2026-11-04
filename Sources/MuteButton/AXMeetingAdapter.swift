@@ -29,30 +29,33 @@ enum AX {
             .filter { !$0.isEmpty }
     }
 
-    static func walkDepthFirst(_ element: AXUIElement, depth: Int = 0, budget: inout Int, visit: (AXUIElement, Int) -> Void) {
-        guard budget > 0, depth < 80 else { return }
+    // Zoom toolbar buttons list themselves among their children, so every walk skips elements already seen.
+    static func walkDepthFirst(_ element: AXUIElement, depth: Int = 0, budget: inout Int, seen: inout Set<AXUIElement>, visit: (AXUIElement, Int) -> Void) {
+        guard budget > 0, depth < 80, seen.insert(element).inserted else { return }
         budget -= 1
         visit(element, depth)
         for child in children(element) {
-            walkDepthFirst(child, depth: depth + 1, budget: &budget, visit: visit)
+            walkDepthFirst(child, depth: depth + 1, budget: &budget, seen: &seen, visit: visit)
         }
     }
 
     static func walkDepthFirst(_ root: AXUIElement, maxNodes: Int = 20000, visit: (AXUIElement, Int) -> Void) {
         var budget = maxNodes
-        walkDepthFirst(root, budget: &budget, visit: visit)
+        var seen: Set<AXUIElement> = []
+        walkDepthFirst(root, budget: &budget, seen: &seen, visit: visit)
     }
 
     /// Breadth-first walk with node and depth limits so a huge web view cannot stall a press.
     static func walk(_ root: AXUIElement, maxNodes: Int = 6000, maxDepth: Int = 60, visit: (AXUIElement, Int) -> Bool) {
         var queue: [(AXUIElement, Int)] = [(root, 0)]
+        var seen: Set<AXUIElement> = [root]
         var index = 0
         while index < queue.count, index < maxNodes {
             let (element, depth) = queue[index]
             index += 1
             if !visit(element, depth) { return }
             if depth < maxDepth {
-                queue += children(element).map { ($0, depth + 1) }
+                queue += children(element).filter { seen.insert($0).inserted }.map { ($0, depth + 1) }
             }
         }
     }
@@ -205,19 +208,34 @@ final class AXMeetingAdapter: MeetingAdapter, @unchecked Sendable {
         return scan
     }
 
-    /// Words worth keeping in the structure dump. Other labels are reduced to their length so
-    /// meeting names, participants, chat and URLs are never written to disk.
+    /// Words worth keeping in the structure dump. Only control names are written, and within them
+    /// every token without one of these words is masked, so participant and meeting names never reach disk.
     static let dumpKeywords = [
-        "mute", "unmute", "mic", "audio", "leave", "end", "hang", "camera", "video", "share", "call", "meeting",
+        "mute", "unmute", "mic", "audio", "leave", "end", "hang", "camera", "video", "share", "call", "meeting", "option",
         "ミュート", "マイク", "音声", "オーディオ", "退出", "終了", "切断", "カメラ", "ビデオ", "共有", "通話", "会議", "ミーティング",
     ]
 
-    static func redact(_ label: String) -> String {
-        let lower = label.lowercased()
-        guard label.count <= 60, dumpKeywords.contains(where: lower.contains), !lower.contains("@"), !lower.contains("http") else {
-            return "<\(label.count)>"
+    static func redact(_ label: String, role: String) -> String {
+        guard controlRoles.contains(role) else { return label.isEmpty ? "" : "<\(label.count)>" }
+        var out = ""
+        var token = ""
+        func flush() {
+            let lower = token.lowercased()
+            // Shortcut hints (⇧⌘A, Ctrl+Shift+M) stay readable.
+            let shortcut = ["shift", "cmd", "ctrl", "alt", "option"].contains(lower) || token.count == 1 && token.first!.isASCII
+            out += token.isEmpty || shortcut || dumpKeywords.contains(where: lower.contains) ? token : "*"
+            token = ""
         }
-        return label
+        for character in label {
+            if character.isWhitespace || character.isPunctuation || character.isSymbol || "()（）、。,".contains(character) {
+                flush()
+                out.append(character)
+            } else {
+                token.append(character)
+            }
+        }
+        flush()
+        return out
     }
 
     /// Writes a redacted control tree of each window for screen-structure investigation (plan step 3).
@@ -238,7 +256,7 @@ final class AXMeetingAdapter: MeetingAdapter, @unchecked Sendable {
                 AX.walkDepthFirst(window) { element, depth in
                     let role = AX.string(element, kAXRoleAttribute) ?? "?"
                     let subrole = AX.string(element, kAXSubroleAttribute).map { "/\($0)" } ?? ""
-                    let labels = AX.labels(element).map(Self.redact).joined(separator: " | ")
+                    let labels = AX.labels(element).map { Self.redact($0, role: role) }.joined(separator: " | ")
                     out += String(repeating: "  ", count: min(depth, 40)) + "\(role)\(subrole) [\(labels)]\n"
                 }
             }
