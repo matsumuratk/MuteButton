@@ -119,8 +119,18 @@ final class AXMeetingAdapter: MeetingAdapter, @unchecked Sendable {
         AXUIElementSetMessagingTimeout(appElement, 1.0)
         guard !enabledPIDs.contains(pid) else { return false }
         enabledPIDs.insert(pid)
-        AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        _ = enableWebAccessibility(appElement)
         return true
+    }
+
+    /// Asks Chromium-based content to build its accessibility tree. Electron honours
+    /// AXManualAccessibility; Teams 2 (WebView2) rejects it (-25205) and only builds the tree for
+    /// AXEnhancedUserInterface, which is otherwise set by assistive apps such as VoiceOver. Without
+    /// another assistive app running, Teams keeps exposing empty groups. Zoom is native and needs neither.
+    private func enableWebAccessibility(_ appElement: AXUIElement) -> (manual: AXError, enhanced: AXError?) {
+        let manual = AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        guard tool == .teams else { return (manual, nil) }
+        return (manual, AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue))
     }
 
     func probe() async -> [MeetingCandidate] {
@@ -259,12 +269,13 @@ final class AXMeetingAdapter: MeetingAdapter, @unchecked Sendable {
             let pid = app.processIdentifier
             let appElement = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(appElement, 2.0)
-            let enableResult = AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+            let enableResult = queue.sync { enableWebAccessibility(appElement) }
             queue.sync { _ = enabledPIDs.insert(pid) }
             AX.children(appElement, kAXWindowsAttribute).forEach { _ = Self.scan($0) }
             Thread.sleep(forTimeInterval: Self.enableDelay)
             let version = app.bundleURL.flatMap { Bundle(url: $0)?.infoDictionary?["CFBundleShortVersionString"] as? String } ?? "?"
-            out += "# \(app.bundleIdentifier ?? "?") version=\(version) AXManualAccessibility=\(enableResult.rawValue)\n"
+            out += "# \(app.bundleIdentifier ?? "?") version=\(version) AXManualAccessibility=\(enableResult.manual.rawValue)"
+                + (enableResult.enhanced.map { " AXEnhancedUserInterface=\($0.rawValue)" } ?? "") + "\n"
             for (index, window) in AX.children(appElement, kAXWindowsAttribute).enumerated() {
                 let scan = Self.scan(window)
                 out += "## window \(index) leave=\(scan.hasLeave) mic=\(scan.micControls.map(\.state.rawValue))\n"
