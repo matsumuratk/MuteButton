@@ -244,3 +244,28 @@ final class CoordinatorTests: XCTestCase {
         XCTAssertTrue(adapter.setCalls.isEmpty)
     }
 }
+
+final class UpdateCheckTests: XCTestCase {
+    func testParsesAvailableUpdate() {
+        let check = UpdateCheck.parse("status=available\ninstalled=aaa\nremote=bbb\ncount=3\ndirty=0\n")
+        XCTAssertEqual(check, UpdateCheck(status: .available, remoteCommit: "bbb", count: 3, dirty: false))
+        XCTAssertEqual(check?.canApply, true)
+    }
+
+    func testLocalChangesBlockApply() {
+        let check = UpdateCheck.parse("status=available\nremote=bbb\ncount=1\ndirty=1\n")
+        XCTAssertEqual(check?.canApply, false)
+    }
+
+    func testOnlyAvailableCanApply() {
+        for status in ["up-to-date", "ahead", "diverged"] {
+            XCTAssertEqual(UpdateCheck.parse("status=\(status)\nremote=bbb\ncount=0\ndirty=0")?.canApply, false, status)
+        }
+    }
+
+    func testIncompleteOutputIsRejected() {
+        XCTAssertNil(UpdateCheck.parse("status=available\n"))
+        XCTAssertNil(UpdateCheck.parse("status=unknown\nremote=bbb\n"))
+        XCTAssertNil(UpdateCheck.parse(""))
+    }
+}

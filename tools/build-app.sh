@@ -13,7 +13,17 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/MuteButton" "$BIN/MuteButtonHost" "$APP/Contents/MacOS/"
 cp Resources/Sounds/*.aiff Resources/Icon/AppIcon.icns "$APP/Contents/Resources/"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+# アップデート機能が使う取得元。Git 管理外でビルドした場合は空になり、アプリ側で更新を無効にする。
+xml() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<< "$1"; }
+SOURCE_DIR="" SOURCE_COMMIT="" SOURCE_BRANCH="" BUILD_NUMBER=1
+if git rev-parse --git-dir >/dev/null 2>&1; then
+    SOURCE_DIR="$(xml "$PWD")"
+    SOURCE_COMMIT="$(git rev-parse HEAD)"
+    SOURCE_BRANCH="$(xml "$(git rev-parse --abbrev-ref HEAD)")"
+    BUILD_NUMBER="$(git rev-list --count HEAD)"
+fi
+
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -24,7 +34,10 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
+<key>MBSourceDir</key><string>$SOURCE_DIR</string>
+<key>MBSourceCommit</key><string>$SOURCE_COMMIT</string>
+<key>MBSourceBranch</key><string>$SOURCE_BRANCH</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>

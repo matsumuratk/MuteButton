@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let feedback = FeedbackPlayer()
     private let output = AudioOutputMonitor()
     private let meet = MeetBridge()
+    private let updater = Updater()
     private lazy var teams = AXMeetingAdapter(tool: .teams, bundleIDs: ["com.microsoft.teams2", "com.microsoft.teams"])
     private lazy var zoom = AXMeetingAdapter(tool: .zoom, bundleIDs: ["us.zoom.xos"])
     private lazy var coordinator = ActionCoordinator(adapters: [teams, zoom, meet])
@@ -53,6 +54,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.zoom.prepare()
         }
 
+        // Automatic updates: first check shortly after launch, then periodically.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.firstUpdateCheckDelay) { [weak self] in self?.automaticUpdateCheck() }
+        Timer.scheduledTimer(withTimeInterval: Self.updateCheckInterval, repeats: true) { [weak self] _ in
+            self?.automaticUpdateCheck()
+        }
+
         if !RemoteInput.accessGranted { _ = RemoteInput.requestAccess() }
         remote.start()
         EventLog.shared.write("launch")
@@ -60,6 +67,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         remote.stop()  // releases the seized remote
+    }
+
+    // MARK: - Updates
+
+    static let firstUpdateCheckDelay: TimeInterval = 60
+    static let updateCheckInterval: TimeInterval = 6 * 60 * 60
+    static let updateRetryDelay: TimeInterval = 10 * 60
+
+    private func automaticUpdateCheck() {
+        guard updater.automatic, updater.source != nil else { return }
+        updater.check { [weak self] check in
+            if check?.canApply == true { self?.applyUpdateWhenIdle() }
+        }
+    }
+
+    /// Installing quits and relaunches the app, so an automatic update waits until no meeting is joined.
+    private func applyUpdateWhenIdle() {
+        guard updater.automatic, updater.pending != nil else { return }
+        guard !processing else { return retryUpdateLater() }
+        Task {
+            let meetings = await coordinator.probeAll()
+            await MainActor.run {
+                if meetings.isEmpty, !self.processing {
+                    self.updater.apply()
+                } else {
+                    self.retryUpdateLater()
+                }
+            }
+        }
+    }
+
+    private func retryUpdateLater() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.updateRetryDelay) { [weak self] in self?.applyUpdateWhenIdle() }
     }
 
     // MARK: - Press handling
@@ -189,6 +229,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         volume.submenu = volumeMenu
         menu.addItem(volume)
 
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let update = NSMenuItem(title: "アップデート", action: nil, keyEquivalent: "")
+        let updateMenu = NSMenu()
+        info(updateMenu, "バージョン \(version)（\(updater.installedCommit)）")
+        info(updateMenu, updater.statusText)
+        if let source = updater.source {
+            info(updateMenu, "取得元: \(source.directory.path)（\(source.branch)）")
+            updateMenu.addItem(.separator())
+            let check = action("アップデートを確認", #selector(checkForUpdates))
+            check.isEnabled = !updater.busy
+            updateMenu.addItem(check)
+            if let pending = updater.pending {
+                updateMenu.addItem(action("アップデートをインストール（\(pending.count)件）", #selector(installUpdate)))
+            }
+            let automatic = action("自動アップデート", #selector(toggleAutomaticUpdate))
+            automatic.state = updater.automatic ? .on : .off
+            updateMenu.addItem(automatic)
+            updateMenu.addItem(action("更新ログを表示", #selector(showUpdateLog)))
+        }
+        update.submenu = updateMenu
+        menu.addItem(update)
+
         let login = action("ログイン時に起動", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
@@ -247,6 +309,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         } catch {
             lastResult = "ログイン項目の変更に失敗: \(error.localizedDescription)"
+        }
+    }
+
+    @objc private func checkForUpdates() {
+        updater.check()
+    }
+
+    @objc private func installUpdate() {
+        updater.apply()
+    }
+
+    @objc private func toggleAutomaticUpdate() {
+        updater.automatic.toggle()
+        if updater.automatic { automaticUpdateCheck() }
+    }
+
+    @objc private func showUpdateLog() {
+        if FileManager.default.fileExists(atPath: Updater.logURL.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([Updater.logURL])
+        } else {
+            NSWorkspace.shared.open(EventLog.directory)
         }
     }
 
