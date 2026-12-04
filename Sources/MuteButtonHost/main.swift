@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // Native Messaging host launched by Chrome / Edge. Relays length-prefixed JSON frames between the
@@ -58,9 +59,30 @@ func connectToApp() -> Int32 {
     return fd
 }
 
+/// Identity of this executable on disk. An update replaces the app bundle; a host left running from the
+/// old bundle can no longer prove its signature, so the app rejects it. Exiting closes the browser's port,
+/// and the extension reconnects, which starts the host from the new bundle.
+let executablePath: String? = {
+    var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+    return proc_pidpath(getpid(), &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : nil
+}()
+
+func executableIdentity() -> (dev_t, ino_t)? {
+    var info = stat()
+    guard let executablePath, stat(executablePath, &info) == 0 else { return nil }
+    return (info.st_dev, info.st_ino)
+}
+let launchedExecutable = executableIdentity()
+
+func exitIfReplaced() {
+    let current = executableIdentity()
+    if launchedExecutable == nil || current == nil || current! != launchedExecutable! { exit(0) }
+}
+
 // App → extension, reconnecting whenever the app restarts.
 Thread.detachNewThread {
     while true {
+        exitIfReplaced()
         let fd = connectToApp()
         guard fd >= 0 else {
             Thread.sleep(forTimeInterval: 1)
@@ -76,6 +98,8 @@ Thread.detachNewThread {
         }
         lock.withLock { socketFD = -1 }
         close(fd)
+        // The app closes connections it rejects right away; never reconnect in a tight loop.
+        Thread.sleep(forTimeInterval: 1)
     }
 }
 

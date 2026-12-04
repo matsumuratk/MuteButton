@@ -10,6 +10,9 @@ final class MeetBridge: MeetingAdapter, @unchecked Sendable {
         .appendingPathComponent("Library/Application Support/MuteButton/meet.sock")
     static let browserBundleIDs = ["chrome": "com.google.Chrome", "edge": "com.microsoft.edgemac"]
     static let hostIdentifier = "jp.ex-ture.MuteButton.Host"
+    // Rejections are logged at most once a minute (touched only on the accept queue).
+    private var rejectedPeers = 0
+    private var lastRejectionLog = Date.distantPast
 
     var onChange: (() -> Void)?
 
@@ -71,7 +74,12 @@ final class MeetBridge: MeetingAdapter, @unchecked Sendable {
         let fd = Darwin.accept(listenFD, nil, nil)
         guard fd >= 0 else { return }
         guard PeerCheck.peerIsSigned(fd: fd, identifier: Self.hostIdentifier) else {
-            EventLog.shared.write("meet rejected unsigned peer")
+            rejectedPeers += 1
+            if Date().timeIntervalSince(lastRejectionLog) >= 60 {
+                EventLog.shared.write("meet rejected unsigned peer count=\(rejectedPeers)")
+                lastRejectionLog = Date()
+                rejectedPeers = 0
+            }
             close(fd)
             return
         }
