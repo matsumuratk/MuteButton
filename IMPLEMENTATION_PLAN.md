@@ -209,7 +209,7 @@ APIの存在とショートカットの公式情報。これらは現在のTeams
   - `MeetBridge`：`~/Library/Application Support/MuteButton/meet.sock`で拡張からの接続を受ける。
   - `FeedbackPlayer`：同梱音声（`Resources/Sounds`、Kyokoで生成）を既定出力へ再生。再生中の古い音は停止。音量はメニューで調整。
   - `AudioOutputMonitor`：既定出力の変更を検出し、メニューに出力先を表示（切替はしない）。
-  - `EventLog`：`~/Library/Logs/MuteButton/events.log`。対象識別子はSHA-256の先頭8桁のみ。
+  - `EventLog`：`~/Library/Logs/MuteButton/events.log`。対象識別子はSHA-256の先頭8桁のみ。0.2.7から`LogFile`で1MBごとに`events.1.log`・`events.2.log`へ切り替える（`update.log`は200KB・1世代）。
 - `Sources/MuteButtonHost/`：Native Messagingホスト。拡張とアプリの間でフレームを中継し、アプリ未起動中は1秒ごとに再接続する。
 - `Extension/meet/`：Chrome / Edge用MV3拡張。ID固定（`afpjmcainhicpaofadkfeipbngihjkda`）。退出ボタンとマイクボタンが両方ある場合だけ参加中とみなす。
 - `Tests/MuteButtonCoreTests/`：入力重複・長押し・切断、判定規則、ラベル判定、目標固定・タイムアウト時の再送なし・処理中の押下破棄、経過時間による期限など20件。
@@ -294,3 +294,4 @@ zsh tools/release.sh x.y.z [--publish]  # 配布用DMG（Developer ID・公証�
 - 2026-12-04 23:22 JST：System EventsのAppleScriptでメニュー（アップデート → 確認 → インストール）を操作し、0.2.3 → 0.2.4を更新。0.2.3の中継は修正前のため残り、CPUを約54%使って再接続を繰り返していた（手動で終了）。0.2.5で`mutebutton://update/check`・`mutebutton://update/install`を追加。
 - 2026-12-04 23:24 JST：メニュー操作で0.2.4 → 0.2.5を更新。0.2.4の中継は実行ファイルの入れ替えを検出して自分で終了し、拡張が0.2.5の中継を起動した（拒否ログなし）。
 - 2026-12-04 23:26 JST：`open "mutebutton://update/install"`で0.2.5 → 0.2.6を更新（約4秒）。中継も自動で入れ替わった。GitHubの`releases/latest`はCDNで最大60秒キャッシュされるため、公開直後の確認では前の版が返ることがある（公開1秒後の確認は`up-to-date`、約40秒後の再実行で更新）。
+- 0.2.7：ログに上限を設けた。中継の不具合で`events.log`が約4MBに増えたため。`MuteButtonCore/LogFile`が追記前にサイズを見て、上限を超える場合は世代をずらしてから新しいファイルに書く。

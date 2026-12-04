@@ -294,19 +294,10 @@ final class Updater: @unchecked Sendable {
     }
 
     private static let logQueue = DispatchQueue(label: "MuteButton.update-log")
+    private static let logFile = LogFile(url: logURL, maxBytes: 200_000, keep: 1)
 
     static func log(_ line: String) {
         let stamp = ISO8601DateFormatter().string(from: Date())
-        logQueue.async {
-            try? FileManager.default.createDirectory(at: EventLog.directory, withIntermediateDirectories: true)
-            let data = Data("\(stamp) \(line)\n".utf8)
-            if let handle = try? FileHandle(forWritingTo: logURL) {
-                _ = try? handle.seekToEnd()
-                try? handle.write(contentsOf: data)
-                try? handle.close()
-            } else {
-                try? data.write(to: logURL)
-            }
-        }
+        logQueue.async { logFile.append("\(stamp) \(line)\n") }
     }
 }

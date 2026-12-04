@@ -285,3 +285,52 @@ final class UpdateCheckTests: XCTestCase {
         XCTAssertFalse(UpdateCheck(installed: AppVersion("1.3.0")!, release: info).canApply)
     }
 }
+
+final class LogFileTests: XCTestCase {
+    private var dir: URL!
+
+    override func setUp() {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("LogFileTests-\(UUID().uuidString)")
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    private func read(_ url: URL) -> String? { try? String(contentsOf: url, encoding: .utf8) }
+
+    func testAppendsUntilLimit() {
+        let log = LogFile(url: dir.appendingPathComponent("events.log"), maxBytes: 10, keep: 2)
+        log.append("abcd\n")
+        log.append("efgh\n")
+        XCTAssertEqual(read(log.url), "abcd\nefgh\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: log.rotatedURL(1).path))
+    }
+
+    func testRotatesAndKeepsGenerations() {
+        let log = LogFile(url: dir.appendingPathComponent("events.log"), maxBytes: 10, keep: 2)
+        for line in ["1111111\n", "2222222\n", "3333333\n", "4444444\n"] { log.append(line) }
+        XCTAssertEqual(log.rotatedURL(1).lastPathComponent, "events.1.log")
+        XCTAssertEqual(read(log.url), "4444444\n")
+        XCTAssertEqual(read(log.rotatedURL(1)), "3333333\n")
+        XCTAssertEqual(read(log.rotatedURL(2)), "2222222\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: log.rotatedURL(3).path))
+    }
+
+    func testOversizedLineIsStillWritten() {
+        let log = LogFile(url: dir.appendingPathComponent("events.log"), maxBytes: 4, keep: 1)
+        log.append("0123456789\n")
+        XCTAssertEqual(read(log.url), "0123456789\n")
+        log.append("x\n")
+        XCTAssertEqual(read(log.url), "x\n")
+        XCTAssertEqual(read(log.rotatedURL(1)), "0123456789\n")
+    }
+
+    func testKeepZeroDiscardsOldLog() {
+        let log = LogFile(url: dir.appendingPathComponent("events.log"), maxBytes: 4, keep: 0)
+        log.append("aaaa\n")
+        log.append("b\n")
+        XCTAssertEqual(read(log.url), "b\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: log.rotatedURL(1).path))
+    }
+}
