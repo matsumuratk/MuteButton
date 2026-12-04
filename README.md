@@ -106,7 +106,7 @@ macOS の Bluetooth 設定で AB Shutter3 をペアリングします。メニ�
 - DMG から直接起動している（アプリケーションフォルダに移してから起動してください）
 - インストール先のフォルダに書き込めない
 
-経過は `~/Library/Logs/MuteButton/update.log` に記録されます。
+経過は `~/Library/Logs/MuteButton/update.log` に記録されます。GitHub の API は最大60秒キャッシュされるため、リリースの公開直後は新しい版が見つからないことがあります。
 
 スクリプトからは URL で同じ操作ができます（v0.2.5 以降）。`install` は、新しい版があり、参加中の会議がない場合だけインストールします。
 
