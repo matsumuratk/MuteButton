@@ -46,7 +46,6 @@ final class Updater: @unchecked Sendable {
         version = (info["CFBundleShortVersionString"] as? String).flatMap(AppVersion.init)
         build = info["CFBundleVersion"] as? String ?? "?"
         teamID = Self.signingTeam()
-        let path = bundle.bundleURL.path
         guard let link = info["MBUpdateFeed"] as? String, let url = URL(string: link), version != nil else {
             feed = nil
             state = .disabled("開発用のビルド")
@@ -55,7 +54,7 @@ final class Updater: @unchecked Sendable {
         feed = url
         if teamID == nil {
             state = .disabled("署名を確認できません")
-        } else if path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/") {
+        } else if BrowserIntegration.runningFromTemporaryLocation {
             state = .disabled("アプリを「アプリケーション」フォルダに移してから起動してください")
         } else if !FileManager.default.isWritableFile(atPath: bundle.bundleURL.deletingLastPathComponent().path) {
             state = .disabled("インストール先に書き込めません")

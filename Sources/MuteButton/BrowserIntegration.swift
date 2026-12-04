@@ -40,7 +40,15 @@ enum BrowserIntegration {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// The app is running from a mounted DMG or from App Translocation, not from where it was installed.
+    static var runningFromTemporaryLocation: Bool {
+        let path = Bundle.main.bundleURL.path
+        return path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/")
+    }
+
+    /// Does nothing when the app runs from a temporary location, so the browsers keep pointing at the installed app.
     static func install() {
+        guard !runningFromTemporaryLocation else { return }
         registerHost()
         copyExtension()
     }

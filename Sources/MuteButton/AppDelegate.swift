@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var preferredID: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if Self.quitIfAlreadyRunning() { return }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let menu = NSMenu()
         menu.delegate = self
@@ -64,6 +65,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !RemoteInput.accessGranted { _ = RemoteInput.requestAccess() }
         remote.start()
         EventLog.shared.write("launch")
+    }
+
+    /// Only one instance may hold the remote and the Meet socket. A second launch (for example, opening the
+    /// app again from the DMG) tells the user where the running one is and quits.
+    private static func quitIfAlreadyRunning() -> Bool {
+        let me = NSRunningApplication.current
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+            .filter { $0.processIdentifier != me.processIdentifier && !$0.isTerminated }
+        guard let other = others.first else { return false }
+        let alert = NSAlert()
+        alert.messageText = "MuteButton は既に起動しています"
+        alert.informativeText = "メニューバーのアイコンから操作してください。\n起動中のアプリ: \(other.bundleURL?.path ?? "—")"
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+        NSApp.terminate(nil)
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
