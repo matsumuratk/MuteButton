@@ -45,9 +45,13 @@ Bluetoothシャッターリモコン「AB Shutter3」のボタン1つで、参�
 
 ### 3. Google Meet 拡張（Meet を使う場合）
 
-1. Chrome で `chrome://extensions` を開き、デベロッパーモードを有効にする
-2. 「パッケージ化されていない拡張機能を読み込む」で `~/Library/Application Support/MuteButton/MeetExtension` を選ぶ（メニューの「Meet 拡張のフォルダを表示」で場所を開けます。ファイル選択画面では ⌘⇧G でパスを入力できます）
-3. 拡張の ID が `afpjmcainhicpaofadkfeipbngihjkda` であることを確認する
+メニューの「Meet 拡張をインストール…」を選ぶと、拡張フォルダの場所がクリップボードにコピーされ、手順が表示されます。「Chrome の拡張機能ページを開く」を押してから、次の操作をします。
+
+1. 右上の「デベロッパー モード」をオンにする
+2. 「パッケージ化されていない拡張機能を読み込む」をクリックする
+3. 開いた画面で ⌘⇧G を押し、⌘V で貼り付けて return を押す（フォルダは `~/Library/Application Support/MuteButton/MeetExtension`）
+4. 「選択」をクリックする
+5. 拡張の ID が `afpjmcainhicpaofadkfeipbngihjkda` であることを確認する
 
 拡張が接続されると、メニューの「Meet拡張」に `chrome` と表示されます。
 

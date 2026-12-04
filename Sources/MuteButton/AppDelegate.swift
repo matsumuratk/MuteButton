@@ -258,7 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(action("入力監視の設定を開く", #selector(openInputMonitoring)))
         menu.addItem(action("アクセシビリティの許可を求める", #selector(requestAccessibility)))
         menu.addItem(action("ボタン入力を再接続", #selector(restartRemote)))
-        menu.addItem(action("Meet 拡張のフォルダを表示", #selector(showMeetExtension)))
+        menu.addItem(action("Meet 拡張をインストール…", #selector(showMeetExtension)))
         menu.addItem(action("Teams / Zoom の画面構造を記録", #selector(dumpAX)))
         menu.addItem(action("ログを表示", #selector(showLogs)))
         menu.addItem(.separator())
@@ -350,8 +350,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func showMeetExtension() {
         BrowserIntegration.install()
-        NSWorkspace.shared.activateFileViewerSelecting([BrowserIntegration.extensionDirectory])
-        lastResult = "Chrome の chrome://extensions でデベロッパーモードを有効にし、「パッケージ化されていない拡張機能を読み込む」でこのフォルダを選んでください"
+        let path = BrowserIntegration.extensionDirectory.path
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(path, forType: .string)
+
+        let browser = BrowserIntegration.installedBrowser
+        let name = browser?.name ?? "Chrome"
+        let page = browser?.extensionsPage ?? "chrome://extensions"
+        let alert = NSAlert()
+        alert.messageText = "Meet 拡張を \(name) に追加する"
+        alert.informativeText = """
+            拡張のフォルダの場所をクリップボードにコピーしました。
+
+            1. \(name) の拡張機能ページ（\(page)）で、右上の「デベロッパー モード」をオンにする
+            2. 「パッケージ化されていない拡張機能を読み込む」をクリックする
+            3. 開いた画面で ⌘⇧G を押し、⌘V で貼り付けて return を押す
+            4. 「選択」をクリックする
+
+            フォルダ: \(path)
+            追加した拡張は「MuteButton Meet Bridge」と表示されます。
+            """
+        alert.addButton(withTitle: browser == nil ? "フォルダを表示" : "\(name) の拡張機能ページを開く")
+        alert.addButton(withTitle: "閉じる")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if let browser, let url = URL(string: page) {
+            NSWorkspace.shared.open([url], withApplicationAt: browser.url, configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([BrowserIntegration.extensionDirectory])
+        }
     }
 
     @objc private func dumpAX() {

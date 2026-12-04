@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Sets up the Google Meet bridge for the installed app: registers the Native Messaging host with Chrome
 /// and Edge, and keeps an unpacked copy of the Meet extension where the browser's file dialog can open it.
@@ -12,6 +12,24 @@ enum BrowserIntegration {
         "Library/Application Support/Google/Chrome",
         "Library/Application Support/Microsoft Edge",
     ]
+
+    struct Browser {
+        let name: String
+        let url: URL
+        let extensionsPage: String
+    }
+
+    /// Chrome if installed, otherwise Edge.
+    static var installedBrowser: Browser? {
+        let candidates = [("Chrome", "com.google.Chrome", "chrome://extensions"),
+                          ("Edge", "com.microsoft.edgemac", "edge://extensions")]
+        for (name, id, page) in candidates {
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                return Browser(name: name, url: url, extensionsPage: page)
+            }
+        }
+        return nil
+    }
 
     static var bundledExtension: URL? {
         Bundle.main.resourceURL?.appendingPathComponent("MeetExtension", isDirectory: true)
