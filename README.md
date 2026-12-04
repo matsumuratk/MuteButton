@@ -4,7 +4,7 @@
 
 Bluetoothシャッターリモコン「AB Shutter3」のボタン1つで、参加中の Teams・Zoom・Google Meet のマイクを切り替える macOS メニューバー常駐アプリです。
 
-> **開発状況**：Teams・Zoom での切替、音量操作の抑止、相手に確認音が聞こえないことは実機で確認済みです。Google Meet 拡張は実際の会議画面での検証がまだ済んでいません（[実機検証](#実機検証の状況)を参照）。
+> **開発状況**：Teams・Zoom・Google Meet（Chrome）での切替、音量操作の抑止、相手に確認音が聞こえないこと、DMG からのインストールとアプリ内アップデートは実機で確認済みです（[実機検証](#実機検証の状況)を参照）。
 
 ## 特長
 
@@ -27,7 +27,7 @@ Bluetoothシャッターリモコン「AB Shutter3」のボタン1つで、参�
 
 ### 1. インストール
 
-[Releases](https://github.com/matsumuratk/MuteButton/releases/latest) から `MuteButton-x.y.z.dmg` をダウンロードして開き、`MuteButton.app` を「アプリケーション」フォルダにドラッグします。アプリケーションフォルダから起動してください。
+[Releases](https://github.com/matsumuratk/MuteButton/releases/latest) から `MuteButton-x.y.z.dmg` をダウンロードして開き（「Source code」はソースコードの自動アーカイブで、利用には不要です）、`MuteButton.app` を「アプリケーション」フォルダにドラッグします。アプリケーションフォルダから起動してください。
 
 アプリは Developer ID で署名し、Apple の公証を受けているため、そのまま開けます。起動時に次の準備を自動で行います。
 
@@ -136,12 +136,13 @@ AB Shutter3
 | --- | --- |
 | ボタン入力（Usage 0x0C / 0xE9） | 診断ツールで受信を確認済み |
 | 判断処理（重複排除・判定規則・タイムアウト・アップデートの判定など） | 自動テストが通過 |
-| Meet の中継（ホスト ⇄ アプリ） | 単体での送受信を確認済み |
 | 音量操作の抑止 | 実機で確認済み（押しても OS の音量が変わらない） |
 | Teams | 会議中のミュート操作を実機で確認済み（Teams 26261.303.5165.1465） |
 | Zoom | 会議中の切替（ON / OFF の両方向）と読取確認を実機で確認済み（Zoom 7.1.9） |
-| Meet 拡張（実際の会議画面） | 未検証 |
+| Google Meet | Chrome の会議で拡張経由の切替を実機で確認済み（Edge は未確認） |
 | 相手側に確認音が聞こえないこと | 実機で確認済み（システム音声共有なしのイヤホン利用） |
+| DMG からのインストール | 実機で確認済み（Developer ID 署名・公証済み） |
+| アプリ内アップデート | メニュー・URL の両方で実機確認済み。更新後も Meet 拡張の接続が自動で引き継がれる |
 
 Teams・Zoom で状態を読み取れない場合は、会議中にメニューの「Teams / Zoom の画面構造を記録」を実行してください。`~/Library/Logs/MuteButton/ax-dump-*.txt` にボタンの表示名が書き出されるので、それに合わせて `Sources/MuteButtonCore/ControlLabels.swift` を調整します。記録に残すのは会議・マイク関連の語を含む短い名前だけで、それ以外の名前は文字数に置き換えます。ウィンドウタイトルやメニューバーは記録しません。
 

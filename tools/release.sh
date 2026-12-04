@@ -23,6 +23,17 @@ if [[ "$PUBLISH" == --publish ]]; then
     ! git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null || { echo "タグ v$VERSION は既にあります" >&2; exit 1; }
 fi
 
+# リリースの説明の冒頭。続けて GitHub が変更点を自動で書き足す。
+release_notes() {
+    cat <<NOTES
+## インストール
+
+**MuteButton-$VERSION.dmg** をダウンロードして開き、MuteButton.app を「アプリケーション」フォルダにドラッグしてください。インストール済みの場合は、メニューの「アップデート」から更新できます。
+
+下の「Source code」はソースコードの自動アーカイブです。アプリの利用には不要です。
+NOTES
+}
+
 notarize() {
     local file="$1" out
     echo "公証を申請: $file"
@@ -65,5 +76,5 @@ echo "created $DMG"
 if [[ "$PUBLISH" == --publish ]]; then
     git tag -a "v$VERSION" -m "MuteButton $VERSION"
     git push origin "v$VERSION"
-    gh release create "v$VERSION" "$DMG" --title "MuteButton $VERSION" --generate-notes
+    gh release create "v$VERSION" "$DMG" --title "MuteButton $VERSION" --notes "$(release_notes)" --generate-notes
 fi
