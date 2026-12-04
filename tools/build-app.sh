@@ -1,7 +1,15 @@
 #!/bin/zsh
 # MuteButton.app をビルドして署名する。出力先: .build/MuteButton.app
+#
+#   zsh tools/build-app.sh                         開発用（Apple Development で署名。アップデート無効）
+#   MB_RELEASE=1 MB_VERSION=1.2.3 zsh tools/build-app.sh
+#                                                  配布用（Developer ID・Hardened Runtime。tools/release.sh が使う）
 set -eu
 cd "$(dirname "$0")/.."
+
+RELEASE="${MB_RELEASE:-0}"
+VERSION="${MB_VERSION:-0.0.0}"
+UPDATE_FEED="https://api.github.com/repos/matsumuratk/MuteButton/releases/latest"
 
 swift build -c release --product MuteButton
 swift build -c release --product MuteButtonHost
@@ -12,16 +20,13 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/MuteButton" "$BIN/MuteButtonHost" "$APP/Contents/MacOS/"
 cp Resources/Sounds/*.aiff Resources/Icon/AppIcon.icns "$APP/Contents/Resources/"
+# Meet 拡張。アプリが起動時に ~/Library/Application Support/MuteButton/MeetExtension へ複製する。
+ditto Extension/meet "$APP/Contents/Resources/MeetExtension"
 
-# アップデート機能が使う取得元。Git 管理外でビルドした場合は空になり、アプリ側で更新を無効にする。
-xml() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<< "$1"; }
-SOURCE_DIR="" SOURCE_COMMIT="" SOURCE_BRANCH="" BUILD_NUMBER=1
-if git rev-parse --git-dir >/dev/null 2>&1; then
-    SOURCE_DIR="$(xml "$PWD")"
-    SOURCE_COMMIT="$(git rev-parse HEAD)"
-    SOURCE_BRANCH="$(xml "$(git rev-parse --abbrev-ref HEAD)")"
-    BUILD_NUMBER="$(git rev-list --count HEAD)"
-fi
+BUILD_NUMBER=1
+git rev-parse --git-dir >/dev/null 2>&1 && BUILD_NUMBER="$(git rev-list --count HEAD)"
+FEED_ENTRY=""
+[[ "$RELEASE" == 1 ]] && FEED_ENTRY="<key>MBUpdateFeed</key><string>$UPDATE_FEED</string>"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -33,11 +38,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>MuteButton</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleShortVersionString</key><string>$VERSION</string>
 <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
-<key>MBSourceDir</key><string>$SOURCE_DIR</string>
-<key>MBSourceCommit</key><string>$SOURCE_COMMIT</string>
-<key>MBSourceBranch</key><string>$SOURCE_BRANCH</string>
+$FEED_ENTRY
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -45,11 +48,19 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 # 権限（入力監視・アクセシビリティ）が再ビルドで失われないよう、安定した証明書で署名する。
-IDENTITY="${MUTEBUTTON_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development|Developer ID Application/ {print $2; exit}')}"
-if [[ -z "$IDENTITY" ]]; then
-    echo "署名証明書が見つからないためアドホック署名します（再ビルドごとに権限の再許可が必要）" >&2
-    IDENTITY=-
+if [[ "$RELEASE" == 1 ]]; then
+    IDENTITY="${MUTEBUTTON_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/ {print $2; exit}')}"
+    [[ -n "$IDENTITY" ]] || { echo "Developer ID Application 証明書が見つかりません" >&2; exit 1; }
+    SIGN_OPTIONS=(--options runtime --timestamp)
+else
+    IDENTITY="${MUTEBUTTON_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development|Developer ID Application/ {print $2; exit}')}"
+    if [[ -z "$IDENTITY" ]]; then
+        echo "署名証明書が見つからないためアドホック署名します（再ビルドごとに権限の再許可が必要）" >&2
+        IDENTITY=-
+    fi
+    SIGN_OPTIONS=()
 fi
-codesign --force --sign "$IDENTITY" --identifier jp.ex-ture.MuteButton.Host "$APP/Contents/MacOS/MuteButtonHost"
-codesign --force --sign "$IDENTITY" "$APP"
-echo "built $APP (signed: $IDENTITY)"
+codesign --force --sign "$IDENTITY" "${SIGN_OPTIONS[@]}" --identifier jp.ex-ture.MuteButton.Host "$APP/Contents/MacOS/MuteButtonHost"
+codesign --force --sign "$IDENTITY" "${SIGN_OPTIONS[@]}" "$APP"
+codesign --verify --strict --deep "$APP"
+echo "built $APP $VERSION ($BUILD_NUMBER) signed: $IDENTITY"

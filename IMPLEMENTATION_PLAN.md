@@ -1,7 +1,7 @@
 # MuteButton 構築仕様・実装計画
 
 作成日：2026-11-03（日本時間）  
-状態：初期実装済み（2026-11-03）。ビルドと判断処理の自動テストは通過。音量抑止・Teams/Zoomの画面構造・Meet拡張は実機検証待ち（第13節）。
+状態：Teams・Zoomで実機動作確認済み。2026-12-04にDMG配布とGitHub Releasesからのアップデートへ移行（第13節末尾）。Meet拡張は実機検証待ち。
 
 ## 1. 決定した動作
 
@@ -218,11 +218,11 @@ APIの存在とショートカットの公式情報。これらは現在のTeams
 
 ```sh
 swift test                 # 判断処理のテスト
-zsh tools/build-app.sh     # .build/MuteButton.app（Apple Development証明書で署名）
-zsh tools/install.sh       # ~/Applications へ配置、Chrome/Edge のNative Messagingホスト登録、起動
+zsh tools/build-app.sh     # 開発用 .build/MuteButton.app（Apple Development証明書で署名、アップデート無効）
+zsh tools/release.sh x.y.z [--publish]  # 配布用DMG（Developer ID・公証）。--publishでGitHub Releasesに公開
 ```
 
-Meet拡張は`chrome://extensions`のデベロッパーモードから`Extension/meet`を読み込む。
+配布版はDMGから「アプリケーション」フォルダに入れる。Native Messagingホストの登録とMeet拡張の複製はアプリが起動時に行う（2026-12-04以降。それ以前は`tools/install.sh`）。
 
 ### 実機で確認が必要な項目
 
@@ -270,10 +270,19 @@ Meet拡張は`chrome://extensions`のデベロッパーモードから`Extension
 
 - システム音声共有・ループバックなしのイヤホン利用で、通話相手に確認音が聞こえないことをユーザーが確認した。
 
-### インストーラーとアップデート（2026-12-02）
+### インストーラーとアップデート（2026-12-02、2026-12-04にDMG配布へ置き換え）
 
 - `MuteButtonインストール.command`：ダブルクリックでツールチェーンを確認し、自動アップデートの可否を尋ねてから`tools/install.sh`を実行する。
 - `tools/build-app.sh`がビルド元のクローンのパス・コミット・ブランチを`Info.plist`（`MBSourceDir` `MBSourceCommit` `MBSourceBranch`）に記録する。
 - `tools/update.sh --check`で追跡ブランチとインストール済みコミットを比較し、`--apply`で早送りして再インストールする。未コミットの変更・ブランチ違い・早送り不可の場合は更新しない。
 - アプリのメニュー「アップデート」で手動の確認・インストールと自動アップデートの切替ができる。自動アップデートは起動1分後と6時間ごとに確認し、参加中の会議がないときだけ適用する。
 - スクリプトの各分岐は一時的なクローンで確認した。アプリのメニューからの確認・インストールは実機で未確認。
+
+### DMG配布とアップデートの置き換え（2026-12-04）
+
+- 新しいMacへ移行した。利用者の希望で、シェルのインストーラーとGitでの更新をやめ、一般的なDMG配布にした。Developer ID Installer証明書がないためpkgではなくDMG。リポジトリは公開し、GitHub ReleasesにDMGを置く。
+- `tools/release.sh`：`MB_RELEASE=1`で`build-app.sh`を実行（Developer ID Application、Hardened Runtime、タイムスタンプ、`MBUpdateFeed`をInfo.plistに記録）→ アプリをzipで公証してステープル → DMG（アプリ＋Applicationsへのリンク）を作成・署名・公証・ステープル → `--publish`でタグをpushしてリリース作成。公証はApp Store Connect APIキー（`tools/release.env`、Git管理外）。
+- `Updater`：`releases/latest`のAPIを読み、`CFBundleShortVersionString`と比べる。インストールはDMGをダウンロード → `hdiutil attach` → 中のアプリを「同じチームのDeveloper ID・公証済み・識別子一致」の条件と、バージョン一致で検証 → 同じフォルダに複製して再検証 → 実行中のバンドルを`.MuteButton-old.app`に改名して入れ替え → 終了後に補助シェルが旧版を消して新版を開く。署名が同じなのでTCCの許可は引き継がれる。
+- 開発用ビルド（`MBUpdateFeed`なし）、DMGから直接起動（`/Volumes/`・App Translocation）、書き込めないインストール先ではアップデートを無効にする。
+- `BrowserIntegration`：起動時にChrome / EdgeのNative Messagingホストを現在のアプリの位置で登録し、Meet拡張を`~/Library/Application Support/MuteButton/MeetExtension`へ複製する（内容が変わったときだけ）。
+- 確認済み：0.2.0のDMGでアプリとDMGの公証が通り、`spctl`で`Notarized Developer ID`。DMG内のアプリはアップデートの検証条件を満たし、開発用に署名したアプリは満たさない。アプリからの実際のアップデートは実機で確認する。

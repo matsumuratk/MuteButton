@@ -17,7 +17,6 @@ Bluetoothシャッターリモコン「AB Shutter3」のボタン1つで、参�
 ## 動作環境
 
 - macOS 14 以降（開発は macOS 27 / Apple Silicon）
-- Xcode（Swift 6 のツールチェーン）
 - AB Shutter3（Vendor ID 0x248A / Product ID 0x8266）
 - 対応する会議ツール
   - Microsoft Teams デスクトップ版（`com.microsoft.teams2`）
@@ -26,29 +25,18 @@ Bluetoothシャッターリモコン「AB Shutter3」のボタン1つで、参�
 
 ## セットアップ
 
-### 1. ビルドとインストール
+### 1. インストール
 
-リポジトリをクローンし、フォルダ内の `MuteButtonインストール.command` をダブルクリックします。
+[Releases](https://github.com/matsumuratk/MuteButton/releases/latest) から `MuteButton-x.y.z.dmg` をダウンロードして開き、`MuteButton.app` を「アプリケーション」フォルダにドラッグします。アプリケーションフォルダから起動してください。
 
-```sh
-git clone https://github.com/matsumuratk/MuteButton.git
-open MuteButton/MuteButtonインストール.command
-```
+アプリは Developer ID で署名し、Apple の公証を受けているため、そのまま開けます。起動時に次の準備を自動で行います。
 
-リポジトリは private のため、事前に GitHub の認証（`gh auth login` など）が必要です。インストーラーは Swift のツールチェーンを確認し、自動アップデートを有効にするかを尋ねてから `tools/install.sh` を実行します。ターミナルから `zsh tools/install.sh` を直接実行しても同じようにインストールできます。
-
-`tools/install.sh` は次の処理を行います。
-
-1. リリースビルドを作り、`.build/MuteButton.app` にまとめて署名する
-2. `~/Applications/MuteButton.app` に配置する
-3. Chrome / Edge 用の Native Messaging ホスト（`com.mutebutton.meet`）を登録する
-4. アプリを起動する
-
-署名にはキーチェーンにある Apple Development または Developer ID の証明書を自動で使います。別の証明書を使う場合は `MUTEBUTTON_SIGN_IDENTITY` で指定してください。証明書がない場合はアドホック署名になり、再ビルドのたびに権限の許可をやり直す必要があります。
+- Chrome / Edge 用の Native Messaging ホスト（`com.mutebutton.meet`）を登録する
+- Meet 拡張を `~/Library/Application Support/MuteButton/MeetExtension` に用意する
 
 ### 2. 権限の許可
 
-システム設定の「プライバシーとセキュリティ」で、`~/Applications/MuteButton.app` に次の権限を許可します。どちらもメニューから設定画面を開けます。
+システム設定の「プライバシーとセキュリティ」で、`MuteButton` に次の権限を許可します。どちらもメニューから設定画面を開けます。
 
 - **入力監視**：AB Shutter3 のボタン入力を受け取るため
 - **アクセシビリティ**：Teams・Zoom のマイク状態の読み取りと操作のため
@@ -58,7 +46,7 @@ open MuteButton/MuteButtonインストール.command
 ### 3. Google Meet 拡張（Meet を使う場合）
 
 1. Chrome で `chrome://extensions` を開き、デベロッパーモードを有効にする
-2. 「パッケージ化されていない拡張機能を読み込む」で `Extension/meet` フォルダを選ぶ
+2. 「パッケージ化されていない拡張機能を読み込む」で `~/Library/Application Support/MuteButton/MeetExtension` を選ぶ（メニューの「Meet 拡張のフォルダを表示」で場所を開けます。ファイル選択画面では ⌘⇧G でパスを入力できます）
 3. 拡張の ID が `afpjmcainhicpaofadkfeipbngihjkda` であることを確認する
 
 拡張が接続されると、メニューの「Meet拡張」に `chrome` と表示されます。
@@ -100,19 +88,21 @@ macOS の Bluetooth 設定で AB Shutter3 をペアリングします。メニ�
 
 ## アップデート
 
-インストールに使ったクローンが取得元になります。取得元のフォルダ・ブランチ・コミットはビルド時にアプリへ記録されます。メニューの「アップデート」から次の操作ができます。
+[GitHub Releases](https://github.com/matsumuratk/MuteButton/releases) の最新版と比べて更新します。メニューの「アップデート」から次の操作ができます。
 
-- **アップデートを確認**：追跡ブランチ（通常は `origin/main`）を取得し、インストール済みのコミットと比べる
-- **アップデートをインストール**：取得元を早送りで更新し、ビルドしてインストールし、アプリを再起動する
-- **自動アップデート**：起動の1分後と6時間ごとに確認する。新しい版があれば、参加中の会議がないときにインストールする。会議中は10分ごとに待ち直す。初期状態では無効（インストーラーで有効にできる）
+- **アップデートを確認**：最新リリースのバージョンとインストール済みのバージョンを比べる
+- **バージョン x.y.z をインストールして再起動**：DMG をダウンロードして検証し、アプリを入れ替えて再起動する
+- **自動アップデート**：起動の1分後と6時間ごとに確認する。新しい版があれば、参加中の会議がないときにインストールする。会議中は10分ごとに待ち直す。初期状態では無効
 
-次の場合は更新しません。取得元を壊さないためです。
+インストールする前に、DMG 内のアプリが同じ開発チームの Developer ID で署名され、公証済みで、バージョンがリリースと一致することを確認します。一致しない場合は入れ替えません。署名が同じなので、入力監視・アクセシビリティの許可は更新後も引き継がれます。
 
-- 取得元の追跡対象ファイルに未コミットの変更がある
-- 取得元のブランチがインストール時と違う
-- ローカルのコミットがあり、早送りで取り込めない
+次の場合はアップデートが無効になります。
 
-ビルドに失敗した場合は、実行中のアプリをそのまま使い続けます。経過は `~/Library/Logs/MuteButton/update.log` に記録されます。ターミナルからは `zsh tools/update.sh --check <コミット>` と `zsh tools/update.sh --apply <ブランチ>` で同じ処理を実行できます。
+- `tools/build-app.sh` で作った開発用のビルド
+- DMG から直接起動している（アプリケーションフォルダに移してから起動してください）
+- インストール先のフォルダに書き込めない
+
+経過は `~/Library/Logs/MuteButton/update.log` に記録されます。
 
 ## 仕組み
 
@@ -134,7 +124,7 @@ AB Shutter3
 | 項目 | 状況 |
 | --- | --- |
 | ボタン入力（Usage 0x0C / 0xE9） | 診断ツールで受信を確認済み |
-| 判断処理（重複排除・判定規則・タイムアウトなど） | 自動テスト20件が通過 |
+| 判断処理（重複排除・判定規則・タイムアウト・アップデートの判定など） | 自動テストが通過 |
 | Meet の中継（ホスト ⇄ アプリ） | 単体での送受信を確認済み |
 | 音量操作の抑止 | 実機で確認済み（押しても OS の音量が変わらない） |
 | Teams | 会議中のミュート操作を実機で確認済み（Teams 26261.303.5165.1465） |
@@ -148,19 +138,28 @@ Teams・Zoom で状態を読み取れない場合は、会議中にメニュー�
 
 - **「音量操作の抑止: 不可」と表示される**：AB Shutter3 を排他的に開けていません。表示されたエラーコードを記録してください。ボタン操作自体は動きますが、押すたびに音量も変わります。
 - **「参加中の会議が見つかりません」と表示される**：アクセシビリティの許可を確認してください。Zoom は操作バーが自動で隠れるとボタンを読めないことがあるので、Zoom の設定「ミーティングコントロールを常に表示」を有効にしてください。
-- **「Meet拡張: 未接続」と表示される**：拡張の ID が一致しているか確認し、`tools/install.sh` をもう一度実行してホストを登録し直してください。
+- **「Meet拡張: 未接続」と表示される**：拡張の ID が一致しているか確認してください。ホストの登録はアプリの起動時にやり直されるので、アプリを再起動してから Chrome を再起動してください。
 - **確認音がスピーカーから鳴る**：イヤホンが外れて、OS の出力先が切り替わっています。メニューの「出力先」で現在の出力先を確認できます。アプリが出力先を勝手に変えることはありません。
-- **アップデートが「失敗」になる**：`update.log` を確認してください。GitHub の認証が切れていると取得に失敗します。アプリからは入力を求められないため、ターミナルで取得元の `git fetch` が通ることを確認してください。
-- **再ビルド後に権限が外れる**：アドホック署名になっています。開発用の証明書をキーチェーンに用意してください。
+- **アップデートが「失敗」になる**：`update.log` を確認してください。署名や公証の確認に失敗した場合は、Releases から DMG を手動でダウンロードして入れ直してください。
+- **再ビルド後に権限が外れる**：アドホック署名になっています。開発用の証明書をキーチェーンに用意してください。開発用ビルドと配布版は署名が違うため、切り替えると権限の許可をやり直す必要があります。
 
 ## 開発
 
 ```sh
 swift build                # デバッグビルド
 swift test                 # 判断処理の自動テスト
-zsh tools/build-app.sh     # .app を作って署名
+zsh tools/build-app.sh     # 開発用の .app を作って署名（.build/MuteButton.app）
 zsh tools/make-icon.sh     # アイコンを再生成（tools/make-icon.swift で描画）
 ```
+
+### リリース
+
+```sh
+zsh tools/release.sh 1.2.3            # build/release/MuteButton-1.2.3.dmg を作り、公証する
+zsh tools/release.sh 1.2.3 --publish  # さらにタグ v1.2.3 を push し、GitHub Releases に公開する
+```
+
+Developer ID Application 証明書と、公証用の App Store Connect API キーが必要です。キーは `tools/release.env`（Git 管理外）に `NOTARY_KEY_PATH` `NOTARY_KEY_ID` `NOTARY_ISSUER` として書きます。`--publish` は、未コミットの変更がなく、HEAD が push 済みの場合だけ実行できます。
 
 ### ディレクトリ構成
 
@@ -172,7 +171,7 @@ Sources/
 Tests/              MuteButtonCore の自動テスト
 Extension/meet/     Chrome / Edge 拡張（Manifest V3）
 Resources/          確認音とアプリアイコン
-tools/              ビルド、インストール、アップデート、アイコン生成、ボタン診断
+tools/              ビルド、リリース、アイコン生成、ボタン診断
 diagnostics/        ボタン診断の結果
 ```
 

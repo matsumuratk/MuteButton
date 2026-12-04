@@ -2,3 +2,5 @@
 diagnostics/*.log
 diagnostics/*.plist
 *.pem
+build/
+tools/release.env

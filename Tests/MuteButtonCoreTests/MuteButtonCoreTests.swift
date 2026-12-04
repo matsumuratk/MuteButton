@@ -246,26 +246,42 @@ final class CoordinatorTests: XCTestCase {
 }
 
 final class UpdateCheckTests: XCTestCase {
-    func testParsesAvailableUpdate() {
-        let check = UpdateCheck.parse("status=available\ninstalled=aaa\nremote=bbb\ncount=3\ndirty=0\n")
-        XCTAssertEqual(check, UpdateCheck(status: .available, remoteCommit: "bbb", count: 3, dirty: false))
-        XCTAssertEqual(check?.canApply, true)
+    private func release(tag: String = "v1.2.0", draft: Bool = false, prerelease: Bool = false,
+                         assets: String = #"[{"name":"MuteButton-1.2.0.dmg","size":123,"browser_download_url":"https://github.com/x/y/releases/download/v1.2.0/MuteButton-1.2.0.dmg"}]"#) -> Data {
+        Data(#"{"tag_name":"\#(tag)","draft":\#(draft),"prerelease":\#(prerelease),"body":"notes","assets":\#(assets)}"#.utf8)
     }
 
-    func testLocalChangesBlockApply() {
-        let check = UpdateCheck.parse("status=available\nremote=bbb\ncount=1\ndirty=1\n")
-        XCTAssertEqual(check?.canApply, false)
+    func testVersionOrdering() {
+        XCTAssertLessThan(AppVersion("0.9.9")!, AppVersion("0.10.0")!)
+        XCTAssertLessThan(AppVersion("1.2")!, AppVersion("v1.2.1")!)
+        XCTAssertEqual(AppVersion("1.2")!, AppVersion("1.2.0")!)
+        XCTAssertNil(AppVersion("1.2-beta"))
+        XCTAssertNil(AppVersion(""))
+        XCTAssertNil(AppVersion("1..2"))
     }
 
-    func testOnlyAvailableCanApply() {
-        for status in ["up-to-date", "ahead", "diverged"] {
-            XCTAssertEqual(UpdateCheck.parse("status=\(status)\nremote=bbb\ncount=0\ndirty=0")?.canApply, false, status)
-        }
+    func testParsesLatestRelease() {
+        let info = ReleaseInfo.parse(release())
+        XCTAssertEqual(info?.version, AppVersion("1.2.0"))
+        XCTAssertEqual(info?.dmgURL.lastPathComponent, "MuteButton-1.2.0.dmg")
+        XCTAssertEqual(info?.dmgSize, 123)
     }
 
-    func testIncompleteOutputIsRejected() {
-        XCTAssertNil(UpdateCheck.parse("status=available\n"))
-        XCTAssertNil(UpdateCheck.parse("status=unknown\nremote=bbb\n"))
-        XCTAssertNil(UpdateCheck.parse(""))
+    func testRejectsUnusableReleases() {
+        XCTAssertNil(ReleaseInfo.parse(release(draft: true)))
+        XCTAssertNil(ReleaseInfo.parse(release(prerelease: true)))
+        XCTAssertNil(ReleaseInfo.parse(release(tag: "latest")))
+        XCTAssertNil(ReleaseInfo.parse(release(assets: #"[{"name":"MuteButton.zip","browser_download_url":"https://x/y.zip"}]"#)))
+        XCTAssertNil(ReleaseInfo.parse(release(assets: #"[{"name":"a.dmg","browser_download_url":"http://x/a.dmg"}]"#)))
+        XCTAssertNil(ReleaseInfo.parse(Data("not json".utf8)))
+    }
+
+    func testOnlyNewerReleaseCanApply() {
+        let info = ReleaseInfo.parse(release())!
+        XCTAssertEqual(UpdateCheck(installed: AppVersion("1.1.9")!, release: info).status, .available)
+        XCTAssertTrue(UpdateCheck(installed: AppVersion("1.1.9")!, release: info).canApply)
+        XCTAssertEqual(UpdateCheck(installed: AppVersion("1.2")!, release: info).status, .upToDate)
+        XCTAssertEqual(UpdateCheck(installed: AppVersion("1.3.0")!, release: info).status, .ahead)
+        XCTAssertFalse(UpdateCheck(installed: AppVersion("1.3.0")!, release: info).canApply)
     }
 }

@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.lastResult = "出力先が変わりました: \(self.output.currentDeviceName)"
         }
         output.start()
+        BrowserIntegration.install()
         meet.start()
 
         teams.prepare()
@@ -76,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static let updateRetryDelay: TimeInterval = 10 * 60
 
     private func automaticUpdateCheck() {
-        guard updater.automatic, updater.source != nil else { return }
+        guard updater.automatic, updater.enabled else { return }
         updater.check { [weak self] check in
             if check?.canApply == true { self?.applyUpdateWhenIdle() }
         }
@@ -232,22 +233,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let update = NSMenuItem(title: "アップデート", action: nil, keyEquivalent: "")
         let updateMenu = NSMenu()
-        info(updateMenu, "バージョン \(version)（\(updater.installedCommit)）")
+        info(updateMenu, "バージョン \(version)（ビルド \(updater.build)）")
         info(updateMenu, updater.statusText)
-        if let source = updater.source {
-            info(updateMenu, "取得元: \(source.directory.path)（\(source.branch)）")
+        if updater.enabled {
             updateMenu.addItem(.separator())
             let check = action("アップデートを確認", #selector(checkForUpdates))
             check.isEnabled = !updater.busy
             updateMenu.addItem(check)
             if let pending = updater.pending {
-                updateMenu.addItem(action("アップデートをインストール（\(pending.count)件）", #selector(installUpdate)))
+                updateMenu.addItem(action("バージョン \(pending.release.version) をインストールして再起動", #selector(installUpdate)))
             }
             let automatic = action("自動アップデート", #selector(toggleAutomaticUpdate))
             automatic.state = updater.automatic ? .on : .off
             updateMenu.addItem(automatic)
-            updateMenu.addItem(action("更新ログを表示", #selector(showUpdateLog)))
         }
+        updateMenu.addItem(action("更新ログを表示", #selector(showUpdateLog)))
         update.submenu = updateMenu
         menu.addItem(update)
 
@@ -258,6 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(action("入力監視の設定を開く", #selector(openInputMonitoring)))
         menu.addItem(action("アクセシビリティの許可を求める", #selector(requestAccessibility)))
         menu.addItem(action("ボタン入力を再接続", #selector(restartRemote)))
+        menu.addItem(action("Meet 拡張のフォルダを表示", #selector(showMeetExtension)))
         menu.addItem(action("Teams / Zoom の画面構造を記録", #selector(dumpAX)))
         menu.addItem(action("ログを表示", #selector(showLogs)))
         menu.addItem(.separator())
@@ -345,6 +346,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func restartRemote() {
         remote.start()
+    }
+
+    @objc private func showMeetExtension() {
+        BrowserIntegration.install()
+        NSWorkspace.shared.activateFileViewerSelecting([BrowserIntegration.extensionDirectory])
+        lastResult = "Chrome の chrome://extensions でデベロッパーモードを有効にし、「パッケージ化されていない拡張機能を読み込む」でこのフォルダを選んでください"
     }
 
     @objc private func dumpAX() {
