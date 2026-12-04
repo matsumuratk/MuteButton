@@ -103,21 +103,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Installing quits and relaunches the app, so an automatic update waits until no meeting is joined.
     private func applyUpdateWhenIdle() {
         guard updater.automatic, updater.pending != nil else { return }
-        guard !processing else { return retryUpdateLater() }
-        Task {
-            let meetings = await coordinator.probeAll()
-            await MainActor.run {
-                if meetings.isEmpty, !self.processing {
-                    self.updater.apply()
-                } else {
-                    self.retryUpdateLater()
-                }
-            }
+        installIfNoMeeting { [weak self] installed in
+            if !installed { self?.retryUpdateLater() }
         }
     }
 
     private func retryUpdateLater() {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.updateRetryDelay) { [weak self] in self?.applyUpdateWhenIdle() }
+    }
+
+    /// Starts the pending update only while no press is being handled and no meeting is joined.
+    private func installIfNoMeeting(_ completion: @escaping (Bool) -> Void) {
+        guard updater.pending != nil, !processing else { return completion(false) }
+        Task {
+            let meetings = await coordinator.probeAll()
+            await MainActor.run {
+                if meetings.isEmpty, !self.processing {
+                    self.updater.apply()
+                    completion(true)
+                } else {
+                    completion(false)
+                }
+            }
+        }
+    }
+
+    // MARK: - URL commands
+
+    /// `mutebutton://update/check` checks for an update, and `mutebutton://update/install` checks and installs
+    /// it if one is available and no meeting is joined. The same as the menu items, for scripted testing.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { handle(url) }
+    }
+
+    private func handle(_ url: URL) {
+        guard url.scheme?.lowercased() == "mutebutton", url.host?.lowercased() == "update" else {
+            return EventLog.shared.write("url ignored")
+        }
+        let command = url.path.lowercased()
+        EventLog.shared.write("url command=update\(command)")
+        switch command {
+        case "/check":
+            updater.check()
+        case "/install":
+            updater.check { [weak self] check in
+                guard let self, check?.canApply == true else { return }
+                self.installIfNoMeeting { installed in
+                    if !installed {
+                        self.lastResult = "会議中のためアップデートを延期しました"
+                        EventLog.shared.write("update deferred reason=meeting-or-busy")
+                    }
+                }
+            }
+        default:
+            EventLog.shared.write("url ignored")
+        }
     }
 
     // MARK: - Press handling

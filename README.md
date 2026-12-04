@@ -108,6 +108,13 @@ macOS の Bluetooth 設定で AB Shutter3 をペアリングします。メニ�
 
 経過は `~/Library/Logs/MuteButton/update.log` に記録されます。
 
+スクリプトからは URL で同じ操作ができます（v0.2.5 以降）。`install` は、新しい版があり、参加中の会議がない場合だけインストールします。
+
+```sh
+open "mutebutton://update/check"     # アップデートを確認
+open "mutebutton://update/install"   # 確認して、あればインストールして再起動
+```
+
 ## 仕組み
 
 ```text

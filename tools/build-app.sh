@@ -41,6 +41,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
 <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
 $FEED_ENTRY
+<key>CFBundleURLTypes</key><array><dict>
+  <key>CFBundleURLName</key><string>jp.ex-ture.MuteButton</string>
+  <key>CFBundleURLSchemes</key><array><string>mutebutton</string></array>
+</dict></array>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
