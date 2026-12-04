@@ -287,3 +287,4 @@ zsh tools/release.sh x.y.z [--publish]  # 配布用DMG（Developer ID・公証�
 - `BrowserIntegration`：起動時にChrome / EdgeのNative Messagingホストを現在のアプリの位置で登録し、Meet拡張を`~/Library/Application Support/MuteButton/MeetExtension`へ複製する（内容が変わったときだけ）。
 - 確認済み：0.2.0のDMGでアプリとDMGの公証が通り、`spctl`で`Notarized Developer ID`。DMG内のアプリはアップデートの検証条件を満たし、開発用に署名したアプリは満たさない。アプリからの実際のアップデートは実機で確認する。
 - 2026-12-04：このMacでv0.2.0をDMGから`/Applications`に入れて起動。起動時にChrome / EdgeのNative Messagingホスト（パスは`/Applications/MuteButton.app/Contents/MacOS/MuteButtonHost`）とMeet拡張の複製が作られた。アップデートの実機確認用にv0.2.1を公開。
+- 2026-12-04 22:21 JST：アプリのメニューから0.2.0 → 0.2.1へのアップデートを実機で確認。ダウンロード・検証・入れ替え・再起動まで約5秒で完了し、旧バンドルは削除された。再起動後の確認は`up-to-date`。
